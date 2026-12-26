@@ -2,7 +2,7 @@
   "name": "etiqueta",
   "version": "0.1.0",
   "private": true,
-  "description": "Shows the texts that lata wants you to approve",
+  "description": "Shows the texts that an agent wants to send, and lets you approve them",
   "license": "MIT",
   "type": "module",
   "engines": {

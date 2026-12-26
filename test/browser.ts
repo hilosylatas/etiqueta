@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,12 +13,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 export const PAGE = "https://e.hilosylatas.dev/";
 const DOCS = new URL("../docs/", import.meta.url);
 const TYPES: Record<string, string> = {
-  "index.html": "text/html; charset=utf-8",
-  "style.css": "text/css",
-  "page.js": "text/javascript",
-  "batch.js": "text/javascript",
-  "visible.js": "text/javascript",
+  html: "text/html; charset=utf-8",
+  css: "text/css",
+  js: "text/javascript",
+  json: "application/manifest+json",
+  png: "image/png",
+  svg: "image/svg+xml",
 };
+const published = new Set(readdirSync(DOCS));
 
 const chromePath =
   process.env.CHROME_PATH ??
@@ -28,6 +30,8 @@ export const hasChrome = existsSync(chromePath);
 /** What hilo answers. Null is a connection that fails. */
 export type Hilo = (
   url: string,
+  /** What the page sent, if this isn't a lookup. */
+  answer?: string,
 ) => { status: number; body?: Uint8Array } | null | undefined;
 
 // biome-ignore lint/suspicious/noExplicitAny: Chrome's messages have no types here.
@@ -83,9 +87,25 @@ export async function launch(options: { headless: boolean }) {
     for (const { reject } of waiting.values()) reject(new Error("Closed"));
   });
 
-  const open = async (hash: string, hilo: Hilo, dark = false) => {
+  const open = async (
+    hash: string,
+    hilo: Hilo,
+    options: {
+      dark?: boolean;
+      /** Runs before the page, to stand in for what a test can't have. */
+      before?: string;
+      /** Can create and use passkeys, without asking anyone. */
+      passkeys?: boolean;
+    } = {},
+  ) => {
+    // The app keeps things, so each one needs storage of its own. Other pages
+    // share a window, because Chrome doesn't draw one that is behind another.
+    const context = options.before
+      ? await call("Target.createBrowserContext")
+      : {};
     const { targetId } = await call("Target.createTarget", {
       url: "about:blank",
+      ...context,
     });
     const { sessionId } = await call("Target.attachToTarget", {
       targetId,
@@ -113,17 +133,20 @@ export async function launch(options: { headless: boolean }) {
       const url = new URL(request.url);
       url.hash = "";
       if (url.href.startsWith(PAGE)) {
-        const name = url.href.slice(PAGE.length) || "index.html";
-        const type = TYPES[name];
-        if (type) {
+        const name = url.pathname.slice(1) || "index.html";
+        const type = TYPES[name.split(".").at(-1) ?? ""];
+        if (type && published.has(name)) {
           return respond(200, type, await readFile(new URL(name, DOCS)));
         }
         if (name === "favicon.ico") {
           return respond(404, "text/plain", Buffer.alloc(0));
         }
       } else if (url.pathname.startsWith("/approval/")) {
-        lookups.push(url.href);
-        const found = hilo(url.href);
+        const isAnswer = request.method === "POST";
+        if (!isAnswer) lookups.push(url.href);
+        const found = isAnswer
+          ? hilo(url.href, request.postData ?? "")
+          : hilo(url.href);
         if (found === null) return fail("ConnectionFailed");
         if (found) {
           const body = found.body ?? Buffer.alloc(0);
@@ -145,7 +168,9 @@ export async function launch(options: { headless: boolean }) {
         send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
       } else if (
         method === "Log.entryAdded" &&
-        params.entry.source !== "network"
+        params.entry.source !== "network" &&
+        // lata takes only ES256, which every phone's passkeys can use.
+        !params.entry.text.includes("pubKeyCredParams")
       ) {
         problems.push(params.entry.text);
       }
@@ -165,9 +190,30 @@ export async function launch(options: { headless: boolean }) {
     await resize(390);
     await send("Emulation.setEmulatedMedia", {
       features: [
-        { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+        {
+          name: "prefers-color-scheme",
+          value: options.dark ? "dark" : "light",
+        },
       ],
     });
+    if (options.passkeys) {
+      await send("WebAuthn.enable");
+      await send("WebAuthn.addVirtualAuthenticator", {
+        options: {
+          protocol: "ctap2",
+          transport: "internal",
+          hasResidentKey: true,
+          hasUserVerification: true,
+          isUserVerified: true,
+          automaticPresenceSimulation: true,
+        },
+      });
+    }
+    if (options.before) {
+      await send("Page.addScriptToEvaluateOnNewDocument", {
+        source: options.before,
+      });
+    }
     await send("Page.navigate", { url: PAGE + hash });
 
     const evaluate = async (expression: string): Promise<Message> => {

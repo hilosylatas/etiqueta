@@ -87,3 +87,29 @@ button {
   font: inherit;
   cursor: pointer;
 }
+button:disabled {
+  opacity: 0.5;
+}
+.secondary {
+  background: transparent;
+  color: inherit;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+}
+.newer {
+  margin-top: 1.5rem;
+}
+.steps {
+  padding-left: 1.4rem;
+  list-style: decimal;
+}
+.steps > li {
+  margin: 0 0 0.5rem;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+}
