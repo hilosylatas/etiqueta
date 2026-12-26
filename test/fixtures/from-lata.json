@@ -1,0 +1,44 @@
+{
+  "link": "https://e.hilosylatas.dev/#1/mac.example.com/tcZS6fajjgo65NHDGNST71ad-BIXMXwDHbvPXFuov-0/FbG_dM_WwmqNcYpS2c409C44NJgMemMzI2blGuXF9Ds",
+  "sealed": "VfdoMxC96Rvtd3OOn9yzLgxhwbSBwZBvBs0sXsKisDLU+9all+GJF3BXnFcok+3BP21TY+g/YK5QhWeydpqZIXYuFOMj6T4RpEOJzEEbupQYS9GS6bxIEFs67+Rb00+MlhB4JWXJrxhBWsoPHD09tFykzgYOS8JkDBnCj6hzcaAH7l0Po1dzSu9pEv9oD7O1H6PEwuTiljF/uA/iXh/+DksQoXSdpJVHN3sfDAeJVWhWTVtoDXOHVxgcJZ7M9Wy3DW1xjjVI/sR/OSMRC0VX1A6YyppEEhTmXdwnsNTCgws11RyBYJNXdhBluwTb+ib/U3sE6LAs+D+Ruc9bTPS+DRwcX2V/kNJ6LOwQwvJEQJsQ6DWp2YOWg6YIVjq032/L/5oiuSaT7M7rX+v6aSwV5MrDIZFcHABK1qq9WXUJH/HOxLGYyu+wfPzDwpWta+iGWu4B+R3SoMHtA+UmFTrfc4DZUykIvGi/a2Yj06z850ojSHT9GrXfsubk5OrDp8JIvuef0qTovpzq6ESQ/8w/A7CHWHAiCflkP/J3znJ1NDwGhdeTYXCO7IoUcc8zmqeFo1EZoA9yxPUQgfC/VA==",
+  "content": {
+    "code": "123456",
+    "expires_at": "2030-01-02T03:04:05.000Z",
+    "texts": [
+      {
+        "to": {
+          "kind": "person",
+          "name": "Ana Example",
+          "handle": "+15550100001"
+        },
+        "text": "one\ntwo 👋"
+      },
+      {
+        "to": {
+          "kind": "person",
+          "name": null,
+          "handle": "+15550100002"
+        },
+        "text": "<b>hi</b>"
+      },
+      {
+        "to": {
+          "kind": "group",
+          "members": [
+            {
+              "name": "Ana Example",
+              "handle": "+15550100001"
+            },
+            {
+              "name": null,
+              "handle": "+15550100002"
+            }
+          ],
+          "last_used": "2026-12-01",
+          "title": "Weekend"
+        },
+        "text": "all"
+      }
+    ]
+  }
+}

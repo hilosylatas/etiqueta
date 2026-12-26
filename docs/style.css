@@ -1,0 +1,89 @@
+:root {
+  color-scheme: light dark;
+  --line: light-dark(#c9ced6, #454b55);
+  --quiet: light-dark(#59606b, #a4abb6);
+  --warning: light-dark(#a11616, #ff9a92);
+  font:
+    1.05rem / 1.5 system-ui,
+    sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+main {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+  overflow-wrap: anywhere;
+}
+h1 {
+  font-size: 1.6rem;
+  line-height: 1.2;
+}
+h1:focus {
+  outline: none;
+}
+.warning h1 {
+  color: var(--warning);
+}
+.quiet {
+  color: var(--quiet);
+  font-size: 0.9rem;
+}
+ol {
+  margin: 1.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+/*
+ * Clipped, so that one card can't cover another. page.js refuses the batch if
+ * that would cut off any text.
+ */
+ol > li {
+  margin: 0 0 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  overflow: hidden;
+}
+li p {
+  margin: 0;
+}
+ul {
+  margin: 0.2rem 0;
+  padding-left: 1.2rem;
+}
+.to {
+  font-weight: 600;
+}
+.to .quiet {
+  font-weight: 400;
+}
+.text {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line);
+  white-space: pre-wrap;
+}
+mark {
+  padding: 0 0.2em;
+  border-radius: 0.2em;
+  background: light-dark(#ffe08a, #6b4e00);
+  color: inherit;
+  font:
+    0.8em ui-monospace,
+    monospace;
+  unicode-bidi: isolate;
+}
+.code {
+  font:
+    600 1.15em ui-monospace,
+    monospace;
+}
+button {
+  padding: 0.7rem 1.2rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #1f5fbf;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}

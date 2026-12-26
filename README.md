@@ -1,0 +1,75 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)"
+          srcset="https://github.com/user-attachments/assets/91ae8555-1a1b-40e2-b723-f7a121d7d019">
+  <img alt="Etiqueta: nutrition label for lata"
+       src="https://github.com/user-attachments/assets/41a1d5f2-9deb-44c9-9daa-32a137ff6574"
+       width="360">
+</picture>
+
+# etiqueta
+
+**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It is the page behind the link that [lata](https://github.com/hilosylatas/lata) texts you when an agent wants to send something. It shows every recipient and text, so that you can check them before you approve.
+
+> **Status: early development.** The page isn't published yet.
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph mac["Your Mac"]
+        lata["<b>lata</b><br/>encrypts the texts"]
+    end
+    hilo["<b>hilo</b><br/>passes them on,<br/>but can't read them"]
+    subgraph phone["Your phone"]
+        messages["<b>Messages</b>"]
+        page["<b>etiqueta</b><br/>checks, decrypts<br/>and shows the texts"]
+    end
+    lata -- "1. code and link" --> messages
+    messages -- "link, with the key" --> page
+    lata -- "2. encrypted texts" --> hilo --> page
+    messages -- "3. your reply" --> lata
+```
+
+1. lata encrypts what is waiting with a new key, and texts you a code and a link.
+2. The page gets the encrypted texts from your [hilo](https://github.com/hilosylatas/hilo), checks that they are exactly what lata encrypted, and decrypts them in your browser.
+3. You approve or cancel by replying to lata's text. The page can't do either.
+
+The key and the encrypted texts reach your phone separately: the key in lata's text, and the encrypted texts through hilo. They meet only in the page.
+
+hilo can be reached from the internet, so lata doesn't trust it to show you what is waiting. That is why this page is separate. For the reasoning, see [lata's design](https://github.com/hilosylatas/lata/blob/main/docs/design.md#approval-from-a-phone).
+
+The link looks like this. Browsers don't send the part after the `#` to any server.
+
+```
+https://e.hilosylatas.dev/#<format version>/<your hilo>/<hash of the encrypted texts>/<key>
+```
+
+## Security
+
+- **hilo can't read or change the texts.** It doesn't have the key, and the page refuses anything that doesn't match the hash in the link.
+- **You do trust whoever publishes the page.** They could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
+- **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
+- **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch.
+- **The page stores nothing,** but the link stays in Messages and in your browser's history. hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
+- The page's host and your hilo's relay can see your IP address.
+- The page has no dependencies, and loads nothing from other sites. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page. Such a site wouldn't have your link, and there is nothing on the page that approves anything.
+
+## Host your own copy
+
+Publish the `docs` folder on any static host with https. On GitHub Pages, fork this repo, delete `docs/CNAME` or put your own domain in it, and publish the `docs` folder of the main branch. Then set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address.
+
+## Development
+
+You need Node 26. The browser tests also need Chrome, and are skipped without it.
+
+```sh
+npm ci
+npm test
+npm run preview   # opens the page in Chrome with made-up texts
+```
+
+If you're using a coding agent, it should read [AGENTS.md](AGENTS.md).
+
+## License
+
+[MIT](LICENSE)
