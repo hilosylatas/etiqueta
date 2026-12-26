@@ -5,7 +5,9 @@ import {
   confirmHost,
   forgetLink,
   forgetPairing,
+  forgetTest,
   forgetUnconfirmedHost,
+  hasTest,
   latestLink,
   pairedHost,
   saveUnconfirmedHost,
@@ -544,7 +546,7 @@ function passkeyView(pairing, subscription) {
             awaitsHost = false;
             // It is paired even if this fails.
             await confirmHost(host).catch(() => {});
-            show("done", [
+            show("paired", [
               element("h1", "Paired"),
               element("p", "Your Mac is sending a test notification now."),
             ]);
@@ -584,6 +586,16 @@ async function canNotify() {
     return false;
   }
 }
+
+/** @param {string} host */
+const workingView = (host) => [
+  element("h1", "Notifications work"),
+  element("p", [
+    "The test from your Mac arrived, so you're all set. This phone is paired through ",
+    isolated(host),
+    ", and will let you know when an agent wants to send something.",
+  ]),
+];
 
 /** @param {string} host */
 async function idleView(host) {
@@ -638,6 +650,8 @@ const registerWorker = async () => {
 };
 
 const WORKER_MS = 10_000;
+/** A tapped notification reaches the app this soon after it comes back. */
+const BACK_MS = 1000;
 
 /**
  * The browser's own promise for this never fails: if the worker can't start, it
@@ -664,20 +678,44 @@ async function startApp() {
   const link = await latestLink();
   // Notifications may arrive, or be tapped, while the app is open. Look only
   // when the user comes back, so that nothing changes under their finger.
+  /** Whether the user has seen a result, and then left or tapped something. */
+  let isFinished = false;
+  let cameBackAt = -Infinity;
+  const finish = () => {
+    const isResult = ["done", "paired"].includes(main.className);
+    isFinished ||= isResult && !isAnswering && !isUnseen;
+  };
   const refresh = async () => {
+    // These have nothing that the user could be reading or answering.
+    const isIdle = ["app", "paired"].includes(main.className);
     const latest = await latestLink();
     const isNewer = latest !== null && latest !== currentLink;
     if (isAnswering) hasNewer ||= isNewer;
     else if (isNewer && (isUnseen || hasNewer)) {
       hasNewer = true;
       offerNewer();
-    } else if (isNewer || (awaitsHost && !(await unconfirmedHost()))) reload();
+    } else if (
+      isNewer ||
+      isFinished ||
+      (isIdle && (await hasTest())) ||
+      (awaitsHost && !(await unconfirmedHost()))
+    ) {
+      reload();
+    }
     isUnseen = false;
   };
   const tryRefresh = () => refresh().catch(() => {});
-  navigator.serviceWorker.addEventListener("message", tryRefresh);
+  navigator.serviceWorker.addEventListener("message", ({ data }) => {
+    // A tap can also bring the app back. Then the user hasn't seen it yet.
+    const wasHere =
+      !document.hidden && performance.now() - cameBackAt > BACK_MS;
+    if (data === "opened" && wasHere) finish();
+    tryRefresh();
+  });
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) tryRefresh();
+    if (document.hidden) return finish();
+    cameBackAt = performance.now();
+    tryRefresh();
   });
   if (link) {
     const kind = await showBatch(link);
@@ -685,6 +723,10 @@ async function startApp() {
     return;
   }
   const host = await pairedHost();
+  if (host && (await hasTest())) {
+    await forgetTest();
+    return show("paired", workingView(host));
+  }
   if (host) return show("app", await idleView(host));
   const unconfirmed = await unconfirmedHost();
   show("app", unconfirmed ? unconfirmedView(unconfirmed) : pasteView());

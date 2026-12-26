@@ -1,5 +1,5 @@
 import { readNotification } from "./notification.js";
-import { confirmHost, saveLink } from "./saved.js";
+import { confirmHost, saveLink, saveTest } from "./saved.js";
 
 // Shows lata's notifications, also while the app is closed.
 
@@ -20,24 +20,25 @@ function parse(data) {
 }
 
 /**
- * @param {{ hash: string, at: number } | null} link
- * @param {string | null} host
+ * @param {ReturnType<typeof readNotification>} notification
  */
-async function save(link, host) {
+async function save({ link, host, isTest }) {
   // First, because it clears what an earlier pairing left.
   const isNew = host !== null && (await confirmHost(host).catch(() => false));
   if (link) await saveLink(link.hash, link.at);
-  if (!isNew) return;
-  // The app may be open, and still say that it doesn't know.
+  if (isTest) await saveTest();
+  if (!isNew && !isTest) return;
+  // The app may be open, and still say that it is waiting for this.
   const open = await worker.clients.matchAll({ type: "window" });
-  for (const client of open) client.postMessage("paired");
+  for (const client of open) client.postMessage("arrived");
 }
 
 worker.addEventListener("push", (/** @type {any} */ event) => {
-  const { title, body, link, host } = readNotification(parse(event.data));
+  const notification = readNotification(parse(event.data));
+  const { title, body } = notification;
   event.waitUntil(
     Promise.allSettled([
-      save(link, host),
+      save(notification),
       // Only one batch waits at a time, so a new one takes the old one's place.
       worker.registration.showNotification(title, {
         body,
