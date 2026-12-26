@@ -1,7 +1,21 @@
-import { openBatch } from "./batch.js";
+import { answerBatch, makeCancel, signApproval } from "./answer.js";
+import { openBatch, readLink } from "./batch.js";
+import { createPasskey, readPairing, sendPairing, subscribe } from "./pair.js";
+import {
+  confirmHost,
+  forgetLink,
+  forgetPairing,
+  forgetUnconfirmedHost,
+  latestLink,
+  pairedHost,
+  saveUnconfirmedHost,
+  unconfirmedHost,
+} from "./saved.js";
 import { makeVisible } from "./visible.js";
 
-/** @import { Batch, Person, Problem, Recipient } from "./batch.js" */
+/** @import { Outcome } from "./answer.js" */
+/** @import { Approval, Batch, Person, Problem, Recipient } from "./batch.js" */
+/** @import { Pairing } from "./pair.js" */
 
 /**
  * Text is only ever added as text, never as HTML.
@@ -73,8 +87,153 @@ function textView(text) {
   return made;
 }
 
+/**
+ * A line that says what became of a tap. It is there from the start, so that a
+ * screen reader notices the change.
+ */
+function statusLine() {
+  const line = element("p", "", "status");
+  line.setAttribute("role", "status");
+  return line;
+}
+
+/**
+ * Buttons that work one at a time. If one doesn't lead anywhere else, it says
+ * why, and the user can try again.
+ *
+ * @param {{ label: string, className?: string, act: () => Promise<string | void> }[]} actions
+ */
+function actionsView(actions) {
+  const status = statusLine();
+  const buttons = actions.map(({ label, className, act }) => {
+    const button = /** @type {HTMLButtonElement} */ (
+      element("button", label, className)
+    );
+    button.addEventListener("click", async () => {
+      for (const each of buttons) each.disabled = true;
+      status.textContent = "";
+      try {
+        status.textContent = (await act()) ?? "";
+      } catch (error) {
+        status.textContent = problemWith(error);
+      }
+      for (const each of buttons) each.disabled = false;
+    });
+    return button;
+  });
+  return [element("div", buttons, "actions"), status];
+}
+
+/** @param {unknown} error */
+function problemWith(error) {
+  const { name, message } = /** @type {Error} */ (error);
+  return name === "NotAllowedError"
+    ? "That was cancelled, or isn't allowed on this phone."
+    : `That didn't work: ${message}`;
+}
+
+/** @param {number} count */
+const countTexts = (count) => (count === 1 ? "1 text" : `${count} texts`);
+
+/** Whether an earlier answer about what is shown may have reached lata. */
+let mayHaveArrived = false;
+
+/** @param {Outcome} outcome @param {string} title @param {string} text */
+function showOutcome(outcome, title, text) {
+  if (outcome.kind === "unknown") mayHaveArrived = true;
+  if (outcome.kind === "unknown" || outcome.kind === "try_again") {
+    return mayHaveArrived
+      ? "Your answer may have gone through, but no reply came back. Tap again to find out, or check on your Mac. Don't have your agent send this again until you know."
+      : "Your Mac is busy or not connected, so nothing changed. Try again in a minute.";
+  }
+  if (outcome.kind === "refused") {
+    return "Your Mac refused this. If you paired another phone since, use that one, or approve on your Mac.";
+  }
+  forgetLink(currentLink).catch(() => {});
+  if (outcome.kind === "gone") {
+    show("gone", problemView(mayHaveArrived ? "answered" : "gone"));
+  } else show("done", [element("h1", title), element("p", text)]);
+}
+
+/** Whether an answer is being signed or sent. */
+let isAnswering = false;
+/** A newer batch came, but the user hasn't seen what became of this one. */
+let hasNewer = false;
+/** Whether the last result came while the user was somewhere else. */
+let isUnseen = false;
+
+/** Leaves the result on the screen until the user has seen it. */
+function offerNewer() {
+  if (main.querySelector(".newer")) return;
+  const action = { label: "Show the newer request", act: async () => reload() };
+  main.append(element("div", actionsView([action]), "newer"));
+}
+
+/**
+ * Nothing may replace the page until the user knows the result. Otherwise they
+ * could have the same texts sent twice.
+ *
+ * @param {() => Promise<string | void>} act
+ */
+async function answering(act) {
+  isAnswering = true;
+  try {
+    return await act();
+  } finally {
+    isAnswering = false;
+    isUnseen = document.hidden;
+    if (hasNewer) offerNewer();
+    // Paused while it was sent. The user may need the texts again.
+    observer.observe(main);
+  }
+}
+
+/** @param {{ host: string, id: string, key: string }} link */
+const cancelAction = (link) => ({
+  label: "Cancel",
+  className: "secondary",
+  act: () =>
+    answering(async () => {
+      const outcome = await answerBatch(
+        link,
+        await makeCancel(link),
+        "cancelled",
+        () => observer.disconnect(),
+      );
+      const count = outcome.kind === "done" ? outcome.count : 0;
+      return showOutcome(
+        outcome,
+        "Cancelled",
+        `${countTexts(count)} won't be sent.`,
+      );
+    }),
+});
+
+/** @param {Approval} approval @param {number} count */
+const approveAction = (approval, count) => ({
+  label: `Approve ${countTexts(count)}`,
+  act: () =>
+    answering(async () => {
+      const { signal } = shown;
+      const answer = await signApproval(approval, signal);
+      const outcome = await answerBatch(approval, answer, "approved", () => {
+        // The screen may have turned while the user was asked for Face ID.
+        if (isCutOff()) withdraw();
+        signal.throwIfAborted();
+        // From here on, only the result matters.
+        observer.disconnect();
+      });
+      return showOutcome(
+        outcome,
+        "Approved",
+        `Your Mac is sending ${countTexts(count)}, one at a time.`,
+      );
+    }),
+});
+
 /** @param {Batch} batch */
-function batchView({ host, code, expiresAt, texts }) {
+function batchView(batch) {
+  const { host, expiresAt, texts } = batch;
   const count = texts.length;
   const cards = texts.map(({ to, text }, index) =>
     element("li", [
@@ -98,22 +257,33 @@ function batchView({ host, code, expiresAt, texts }) {
     ),
     element("ol", cards),
     // Last, so that everything there is to check comes before it.
-    element("p", [
-      "To approve, go back to Messages and reply ",
-      element("span", code, "code"),
-      " to lata. To cancel, reply ",
-      element("span", "c", "code"),
-      ".",
-    ]),
+    ...("code" in batch
+      ? [
+          element("p", [
+            "To approve, go back to Messages and reply ",
+            element("span", batch.code, "code"),
+            " to lata. To cancel, reply ",
+            element("span", "c", "code"),
+            ".",
+          ]),
+        ]
+      : actionsView([
+          approveAction(batch.approval, count),
+          cancelAction(batch.approval),
+        ])),
     element("p", `From ${host}. Expires ${expiry}.`, "quiet"),
   ];
 }
 
-/** @type {Record<Problem["kind"] | "cut_off", [title: string, text: string]>} */
+/** @type {Record<Problem["kind"] | "answered" | "cut_off" | "framed" | "broken", [title: string, text: string]>} */
 const PROBLEMS = {
   gone: [
     "Nothing to approve here",
     "This was already approved or cancelled, or it expired, or another request replaced it.",
+  ],
+  answered: [
+    "This isn't waiting any more",
+    "Your first answer probably went through. To be sure, check on your Mac, or ask your agent what happened to these texts before it sends them again.",
   ],
   try_again: [
     "Couldn't get the texts",
@@ -121,11 +291,19 @@ const PROBLEMS = {
   ],
   warning: [
     "Don't approve this",
-    "What arrived isn't what lata sent, so this page isn't showing it. Something between your Mac and this page may have changed it. Reply c to lata to cancel.",
+    "What arrived isn't what lata sent, so this page isn't showing it. Something between your Mac and this page may have changed it.",
   ],
   cut_off: [
     "Don't approve this",
-    "Part of it doesn't fit on this screen, so this page isn't showing any of it. Check it on your Mac, or reply c to lata to cancel.",
+    "Part of it doesn't fit on this screen, so this page isn't showing any of it. You can check it on your Mac.",
+  ],
+  broken: [
+    "This app can't start",
+    "Close it, and open it again. If that doesn't help, remove it from your Home Screen, add it again, and pair this phone again. Until then, you can approve texts on your Mac.",
+  ],
+  framed: [
+    "Open this page by itself",
+    "Another site is showing this page inside its own, where it could cover part of it.",
   ],
   update: [
     "This page can't open that link",
@@ -141,25 +319,61 @@ const PROBLEMS = {
 function problemView(kind) {
   const [title, text] = PROBLEMS[kind];
   const view = [element("h1", title), element("p", text)];
-  if (kind === "try_again") {
+  if (kind === "try_again" || kind === "broken") {
     const button = element("button", "Try again");
-    button.addEventListener("click", () => location.reload());
+    button.addEventListener("click", reload);
     view.push(button);
+  }
+  // Otherwise the app would be stuck if that hilo never comes back.
+  if (kind === "try_again" && isInstalled) {
+    view.push(
+      element("p", "If your hilo has moved, pair this phone again.", "quiet"),
+      ...actionsView([pairAgainAction]),
+    );
+  }
+  if (kind === "cut_off" && mayHaveArrived) {
+    view.push(
+      element(
+        "p",
+        "You answered this before, and that may have gone through. Check on your Mac before your agent sends it again.",
+      ),
+    );
+  }
+  if (kind === "warning" || kind === "cut_off") {
+    const link = readLink(currentLink);
+    // Only a link from a text has a chat to reply in.
+    if ("kind" in link || link.format === "1") {
+      view.push(element("p", "To cancel it, reply c to lata."));
+    } else view.push(...actionsView([cancelAction(link)]));
   }
   return view;
 }
 
 const main = /** @type {HTMLElement} */ (document.querySelector("main"));
 
-// Opening another link here changes only the part after the "#", which doesn't
-// load the page again. The old texts must not stay under the new link.
-addEventListener("hashchange", () => {
+const openedWith = location.hash;
+let isReloading = false;
+/** Ends when something else takes the place of what is shown. */
+let shown = new AbortController();
+
+/** Nothing may appear after this, such as texts that were still loading. */
+function reload() {
+  isReloading = true;
+  shown.abort();
   main.replaceChildren();
   location.reload();
-});
+}
+
+// Opening another link here changes only the part after the "#", which doesn't
+// load the page again. The old texts must not stay under the new link.
+addEventListener("hashchange", reload);
 
 /** @param {string} kind @param {Node[]} view */
 function show(kind, view) {
+  // The address changes a moment before the event above.
+  if (isReloading || location.hash !== openedWith) return;
+  shown.abort();
+  shown = new AbortController();
   main.className = kind;
   main.replaceChildren(...view);
   main.removeAttribute("aria-busy");
@@ -181,18 +395,307 @@ const isCutOff = () =>
 // Runs before the first paint, and again when the screen turns or the text
 // size changes.
 const observer = new ResizeObserver(() => {
-  if (!isCutOff()) return;
-  observer.disconnect();
-  show("warning", problemView("cut_off"));
+  if (isCutOff()) withdraw();
 });
 
-const { hash } = location;
-const result = await openBatch(hash);
-if (location.hash === hash) {
+/** Takes the batch away, and any request for the passkey with it. */
+function withdraw() {
+  observer.disconnect();
+  show("warning", problemView("cut_off"));
+}
+
+/** The link to what is shown, which can come from a notification. */
+let currentLink = location.hash;
+
+/** @param {string} link */
+async function showBatch(link) {
+  currentLink = link;
+  const result = await openBatch(link);
   if (result.kind === "batch") {
     show(result.kind, batchView(result));
     observer.observe(main);
   } else {
     show(result.kind, problemView(result.kind));
   }
+  return result.kind;
 }
+
+const isInstalled =
+  /** @type {any} */ (navigator).standalone === true ||
+  matchMedia("(display-mode: standalone)").matches;
+
+/** In a browser, after scanning lata's QR code. */
+function installView() {
+  return [
+    element("h1", "Approve texts on this phone"),
+    element(
+      "p",
+      "When an agent wants to send a text that needs your approval, this phone will notify you.",
+    ),
+    element(
+      "ol",
+      [
+        "Tap Copy below.",
+        "Tap Share, then Add to Home Screen.",
+        "Open lata from your Home Screen, and tap Paste there.",
+      ].map((step) => element("li", step)),
+      "steps",
+    ),
+    ...actionsView([
+      {
+        label: "Copy",
+        act: async () => {
+          await navigator.clipboard.writeText(location.href);
+          return "Copied. Next, add this page to your Home Screen.";
+        },
+      },
+    ]),
+  ];
+}
+
+/** The first step in the app, because it can't see what the browser opened. */
+function pasteView() {
+  return [
+    element("h1", "Pair this phone"),
+    element("p", [
+      "In the lata folder on your Mac, run this command, with the hostname of your hilo. Then scan the code it shows.",
+    ]),
+    element("p", "npm run phone -- pair mac.example.com", "code"),
+    element("p", "If you copied the link from there, tap Paste."),
+    ...actionsView([
+      {
+        label: "Paste",
+        act: async () => {
+          const pairing = readPairing(await navigator.clipboard.readText());
+          if (!pairing) {
+            return "That isn't the link from your Mac's code. Scan the code again, and tap Copy on the page it opens.";
+          }
+          show("pairing", notificationsView(pairing));
+        },
+      },
+    ]),
+  ];
+}
+
+const pairAgainAction = {
+  label: "Pair again",
+  className: "secondary",
+  act: async () => show("pairing", pasteView()),
+};
+
+/** Each step needs its own tap, or iOS doesn't ask. @param {Pairing} pairing */
+function notificationsView(pairing) {
+  return [
+    element("h1", "1. Turn on notifications"),
+    element("p", ["This pairs the phone with ", isolated(pairing.host), "."]),
+    ...actionsView([
+      {
+        label: "Turn on notifications",
+        act: async () => {
+          const subscription = await subscribe(
+            pairing,
+            workerReady,
+            forgetPairing,
+          );
+          if (!subscription) {
+            return "They aren't allowed. You can change that in the phone's settings, under Notifications.";
+          }
+          show("pairing", passkeyView(pairing, subscription));
+        },
+      },
+    ]),
+  ];
+}
+
+/**
+ * Made for each host, and kept, so that trying again doesn't create another,
+ * even with a new code.
+ *
+ * @type {Map<string, object>}
+ */
+const credentials = new Map();
+
+/** Whether the app is waiting to hear that it is paired. */
+let awaitsHost = false;
+
+/** @param {Pairing} pairing @param {object} subscription */
+function passkeyView(pairing, subscription) {
+  const { host } = pairing;
+  let mayBePaired = false;
+  return [
+    element("h1", "2. Create a passkey"),
+    element("p", "You'll use it to approve texts, with Face ID or Touch ID."),
+    ...actionsView([
+      {
+        label: "Create a passkey",
+        act: async () => {
+          const credential =
+            credentials.get(host) ?? (await createPasskey(pairing));
+          credentials.set(host, credential);
+          // Before sending, because the reply may never arrive. The app may
+          // also be closed by then. A notification can confirm it later.
+          await saveUnconfirmedHost(host);
+          awaitsHost = true;
+          const { kind } = await sendPairing(pairing, {
+            subscription,
+            credential,
+          });
+          if (kind === "done") {
+            awaitsHost = false;
+            // It is paired even if this fails.
+            await confirmHost(host).catch(() => {});
+            show("done", [
+              element("h1", "Paired"),
+              element("p", "Your Mac is sending a test notification now."),
+            ]);
+            return;
+          }
+          if (kind === "unknown") mayBePaired = true;
+          const isFinal = kind === "gone" || kind === "refused";
+          if (mayBePaired && isFinal) {
+            return "This code doesn't work any more. Look at your Mac: if it says Paired, it may be this phone, so run npm run phone -- test there. If a notification arrives here, you're done. Otherwise, get a new code and tap Use a new code.";
+          }
+          if (mayBePaired) {
+            return "This phone may be paired already, but no reply came back. Tap again to find out, or look at your Mac.";
+          }
+          // This phone certainly isn't paired with that code.
+          awaitsHost = false;
+          await forgetUnconfirmedHost().catch(() => {});
+          return isFinal
+            ? "Your Mac didn't accept this code. Each one works once, for 15 minutes. Get a new one, then tap Use a new code."
+            : "Couldn't reach your Mac. Check that hilo is running, then tap again.";
+        },
+      },
+      {
+        label: "Use a new code",
+        className: "secondary",
+        act: async () => show("pairing", pasteView()),
+      },
+    ]),
+  ];
+}
+
+async function canNotify() {
+  try {
+    if (Notification.permission !== "granted") return false;
+    const { pushManager } = await workerReady();
+    return (await pushManager.getSubscription()) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** @param {string} host */
+async function idleView(host) {
+  const isOn = await canNotify();
+  return [
+    element("h1", isOn ? "Nothing to approve" : "Notifications are off"),
+    element(
+      "p",
+      isOn
+        ? ["Paired through ", isolated(host), "."]
+        : "This phone won't hear about texts to approve. Turn them on in the phone's settings, or pair it again.",
+    ),
+    ...actionsView([pairAgainAction]),
+  ];
+}
+
+/** @param {string} host */
+function unconfirmedView(host) {
+  awaitsHost = true;
+  return [
+    element("h1", "This phone may be paired"),
+    element("p", [
+      "No reply came back from ",
+      isolated(host),
+      ". If your Mac says Paired, run this in the lata folder there. A notification here will confirm it.",
+    ]),
+    element("p", "npm run phone -- test", "code"),
+    element("p", "Otherwise, pair it again."),
+    ...actionsView([pairAgainAction]),
+  ];
+}
+
+/** Lets the worker's script load, and no other. */
+function allowWorker() {
+  const { trustedTypes } = /** @type {any} */ (globalThis);
+  if (!trustedTypes) return "sw.js";
+  const policy = trustedTypes.createPolicy("worker", {
+    createScriptURL: () => "sw.js",
+  });
+  return policy.createScriptURL("");
+}
+
+/** The browser allows making it only once. @type {any} */
+let workerAddress;
+
+const registerWorker = async () => {
+  workerAddress ??= allowWorker();
+  return navigator.serviceWorker.register(workerAddress, {
+    type: "module",
+    updateViaCache: "none",
+  });
+};
+
+const WORKER_MS = 10_000;
+
+/**
+ * The browser's own promise for this never fails: if the worker can't start, it
+ * waits forever.
+ *
+ * @returns {Promise<ServiceWorkerRegistration>}
+ */
+async function workerReady() {
+  const problem = "The part that gets notifications didn't start.";
+  await registerWorker().catch(() => {
+    throw new Error(`${problem} Check your connection.`);
+  });
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise((_, reject) => {
+      setTimeout(() => reject(new Error(problem)), WORKER_MS);
+    }),
+  ]);
+}
+
+async function startApp() {
+  // A batch can be shown without it, and pairing says so if it fails.
+  registerWorker().catch(() => {});
+  const link = await latestLink();
+  // Notifications may arrive, or be tapped, while the app is open. Look only
+  // when the user comes back, so that nothing changes under their finger.
+  const refresh = async () => {
+    const latest = await latestLink();
+    const isNewer = latest !== null && latest !== currentLink;
+    if (isAnswering) hasNewer ||= isNewer;
+    else if (isNewer && (isUnseen || hasNewer)) {
+      hasNewer = true;
+      offerNewer();
+    } else if (isNewer || (awaitsHost && !(await unconfirmedHost()))) reload();
+    isUnseen = false;
+  };
+  const tryRefresh = () => refresh().catch(() => {});
+  navigator.serviceWorker.addEventListener("message", tryRefresh);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) tryRefresh();
+  });
+  if (link) {
+    const kind = await showBatch(link);
+    if (kind === "gone") await forgetLink(link).catch(() => {});
+    return;
+  }
+  const host = await pairedHost();
+  if (host) return show("app", await idleView(host));
+  const unconfirmed = await unconfirmedHost();
+  show("app", unconfirmed ? unconfirmedView(unconfirmed) : pasteView());
+}
+
+async function start() {
+  const { hash } = location;
+  // Someone could cover part of a batch, or make the user tap something else.
+  if (window.top !== window) show("framed", problemView("framed"));
+  else if (isInstalled && !/^#\d/.test(hash)) await startApp();
+  else if (readPairing(hash)) show("pairing", installView());
+  else await showBatch(hash);
+}
+await start().catch(() => show("broken", problemView("broken")));

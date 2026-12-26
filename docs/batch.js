@@ -1,3 +1,5 @@
+import { decode, encode } from "./bytes.js";
+
 // Gets the texts that are waiting from the user's hilo, and opens them. hilo
 // isn't trusted: the link from lata says what the encrypted batch must hash to,
 // and holds the key.
@@ -7,13 +9,18 @@
  * @typedef {{ kind: "group", members: Person[], last_used: string | null, title: string | null }} Group
  * @typedef {({ kind: "person" } & Person) | Group | { kind: "missing_group" }} Recipient
  * @typedef {{ to: Recipient, text: string }} Text
- * @typedef {{ host: string, id: string, key: string }} Link
- * @typedef {{ kind: "batch", host: string, code: string, expiresAt: Date, texts: Text[] }} Batch
+ * @typedef {{ format: string, host: string, id: string, key: string }} Link
+ * @typedef {{ host: string, id: string, key: string, credential: string }} Approval What it takes to answer here, with the passkey that lata expects.
+ * @typedef {{ expiresAt: Date, texts: Text[] }} Content
+ * @typedef {{ kind: "batch", host: string } & Content & ({ code: string } | { approval: Approval })} Batch With a code, the user answers in Messages instead.
  * @typedef {{ kind: "gone" | "try_again" | "warning" | "update" | "bad_link" }} Problem
  */
 
-/** The version of the link and the batch that this page can open. */
-const FORMAT = "1";
+/**
+ * The versions of the link and the batch that this page can open. lata texts
+ * the first to the user, and sends the second to the app on a paired phone.
+ */
+const FORMATS = ["1", "2"];
 /** The same rule as lata's, so that nothing but a hostname fits. */
 const HOST = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 /** 32 bytes as base64url. */
@@ -35,14 +42,14 @@ export function readLink(hash) {
   // First, because another version may look different after this.
   const version = /^#(\d+)\//.exec(hash)?.[1];
   if (version === undefined) return { kind: "bad_link" };
-  if (version !== FORMAT) return { kind: "update" };
+  if (!FORMATS.includes(version)) return { kind: "update" };
   const [, host = "", id = "", key = "", ...rest] = hash.split("/");
   const isValid =
     HOST.test(host) &&
     BYTES_32.test(id) &&
     BYTES_32.test(key) &&
     rest.length === 0;
-  return isValid ? { host, id, key } : { kind: "bad_link" };
+  return isValid ? { format: version, host, id, key } : { kind: "bad_link" };
 }
 
 /**
@@ -110,7 +117,8 @@ async function readBytes(response) {
  * @param {Uint8Array<ArrayBuffer>} sealed The IV, then the encrypted content and its tag.
  * @param {Link} link
  */
-async function unseal(sealed, { id, key }) {
+async function unseal(sealed, link) {
+  const { format, host, id, key } = link;
   const digest = await crypto.subtle.digest("SHA-256", sealed);
   if (encode(new Uint8Array(digest)) !== id) throw new Mismatch();
   const imported = await crypto.subtle.importKey(
@@ -126,7 +134,25 @@ async function unseal(sealed, { id, key }) {
     sealed.subarray(IV_BYTES),
   );
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-  return readContent(JSON.parse(decoder.decode(opened)));
+  const content = JSON.parse(decoder.decode(opened));
+  const { expiresAt, texts } = readContent(content);
+  if (format === "1") return { code: readCode(content), expiresAt, texts };
+  const credential = readCredential(content);
+  return { approval: { host, id, key, credential }, expiresAt, texts };
+}
+
+/** @param {any} content */
+function readCode({ code }) {
+  if (typeof code !== "string" || !/^\d{6}$/.test(code)) throw new Mismatch();
+  return code;
+}
+
+/** @param {any} content */
+function readCredential({ credential }) {
+  const isValid =
+    typeof credential === "string" && /^[\w-]{1,1400}$/.test(credential);
+  if (!isValid) throw new Mismatch();
+  return credential;
 }
 
 /**
@@ -134,13 +160,12 @@ async function unseal(sealed, { id, key }) {
  * the page left out.
  *
  * @param {any} content
+ * @returns {Content}
  */
 function readContent(content) {
-  const { code, expires_at, texts } = content;
+  const { expires_at, texts } = content;
   const expiresAt = new Date(expires_at);
   const isValid =
-    typeof code === "string" &&
-    /^\d{6}$/.test(code) &&
     typeof expires_at === "string" &&
     !Number.isNaN(expiresAt.getTime()) &&
     Array.isArray(texts) &&
@@ -150,7 +175,6 @@ function readContent(content) {
     );
   if (!isValid) throw new Mismatch();
   return {
-    code,
     expiresAt,
     texts: texts.map(({ to, text }) => ({ to, text })),
   };
@@ -175,17 +199,3 @@ function isRecipient(to) {
     isTextOrNull(to.title)
   );
 }
-
-/** @param {Uint8Array} bytes */
-const encode = (bytes) =>
-  btoa(String.fromCharCode(...bytes))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replaceAll("=", "");
-
-/** @param {string} text */
-const decode = (text) =>
-  Uint8Array.from(
-    atob(text.replaceAll("-", "+").replaceAll("_", "/")),
-    (character) => character.charCodeAt(0),
-  );

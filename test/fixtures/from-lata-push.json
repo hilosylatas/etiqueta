@@ -1,0 +1,65 @@
+{
+  "notification": {
+    "v": 2,
+    "at": 1893553445000,
+    "host": "mac.example.com",
+    "id": "7J6MPW-Zl6gQwQy8RXCnA1WtbxKdqzosevTnaTfHI0A",
+    "key": "00voKpAcdDGQDg-CQEfeMyZpntrPrHOK74jT5XOGEEw",
+    "count": 3
+  },
+  "sealed": "0Nz3mrM30ej5YDs8nBPApiCazMhtjCzkKxLthriBrPbhegkmgM7ZydC7P1r+NhNRvz4D/wwNpOlzsZItQ6B15ksPza74OVcnx1U8F6zBnCu6fPxznyMOCQYbCj4qhOa95TzpOJlEVdI5P/sCuzunq1rueSjStvgpkrByS9aYSPLwPvwhQQT5H11QsL+Sku6pGWtWOx8A8HCrorLZMe9vV60/pdFezwtZQL6Z5IQrXA9QU0YOxW7Ey+EypQtDzoZUkT8ox/FH//jT/aUifwK1L8ic8HEzwivhJBIadr0lmEg6r0dSWIj5eP6fktFqpfhL6Wd4PdsmQvt1iBJIPKrS04+zE8AUekVpNKEsX6lx54qRhZG+oWL/lKXwjDIDPZvQuibWrZh3WLZ+6p3QXuqFXVVG8iKYi+Ao/riDaNNKP0AMvoRWnt7j3ZypwdfquJAfztNm8oJh/LBbBdf4H+2pTX6fA/QyOGOgfe6ipG2PDzvbMaZQ54RT07AU17fZ596pIUXRjbe59C0Q+jAoce2MrxLRp867Y04fuuIbPIArGlGmZv/gViSZTsHMvoUMSiKolH/p9OvAQnF0q4ScSC1dRO0Is3FLg3YC",
+  "cancel_proof": "tzHt3AX1T9y3HWSAjmF9kmyDRaaUqa5sYxGrojpbq0k",
+  "cancelled": {
+    "result": "cancelled",
+    "count": 3,
+    "proof": "LZhvQNklgGd5kEkI0WV9IdQF4a1p8uHHgYFVJ1ehOJE"
+  },
+  "content": {
+    "credential": "AQIDBAUGBwg",
+    "expires_at": "2030-01-02T03:04:05.000Z",
+    "texts": [
+      {
+        "to": {
+          "kind": "person",
+          "name": "Ana Example",
+          "handle": "+15550100001"
+        },
+        "text": "one\ntwo 👋"
+      },
+      {
+        "to": {
+          "kind": "person",
+          "name": null,
+          "handle": "+15550100002"
+        },
+        "text": "<b>hi</b>"
+      },
+      {
+        "to": {
+          "kind": "group",
+          "members": [
+            {
+              "name": "Ana Example",
+              "handle": "+15550100001"
+            },
+            {
+              "name": null,
+              "handle": "+15550100002"
+            }
+          ],
+          "last_used": "2026-12-01",
+          "title": "Weekend"
+        },
+        "text": "all"
+      }
+    ]
+  },
+  "pairing": {
+    "link": "https://e.hilosylatas.dev/#pair/1/mac.example.com/Ooh3ne2mjKu_P9E-MZhchAzGal5-zep4wzBSx16ppqg/BM2FZKRIJ6RUVLsiHTPzXBylTq-wkNM0WQkzP-Cimi54jd2uggYMUGUVFj79AVaQKeeutRRrxKRvA-s82kaxIQc",
+    "id": "5gCMNFmoHrLdOhqZLhJfjiJVQOBI8YiYM69lL6rqFSE",
+    "paired": {
+      "result": "paired",
+      "proof": "41tAiWgxcB7IoxU4E2KUdpXLMp-P8ZsfN5ScaIbioic"
+    }
+  }
+}

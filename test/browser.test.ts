@@ -302,6 +302,43 @@ describe("in Chrome", { skip }, () => {
     assert.deepEqual(page.problems, []);
   });
 
+  test("texts that were still loading don't appear under another link", async () => {
+    const first = seal(content([{ to: person("Ana"), text: "first" }]));
+    const second = seal(content([{ to: person("Ben"), text: "second" }]));
+    // Holds the first answer until the address has changed, and keeps a record
+    // of every heading, which survives the reload.
+    const page = await chrome.open(first.hash, holding(first, second), {
+      before: `{
+          const get = fetch;
+          const held = new Promise((resolve) => { window.release = resolve; });
+          if (location.hash === ${JSON.stringify(first.hash)}) {
+            window.fetch = async (...args) => {
+              const answer = await get(...args);
+              window.isHeld = true;
+              await held;
+              return answer;
+            };
+          }
+          new MutationObserver(() => {
+            const text = document.querySelector("main")?.textContent ?? "";
+            sessionStorage.seen = (sessionStorage.seen ?? "") + text;
+          }).observe(document, { childList: true, subtree: true });
+          // Gives the old page time to show something it shouldn't.
+          addEventListener("hashchange", (event) => {
+            event.stopImmediatePropagation();
+            window.release();
+            setTimeout(() => location.reload(), 200);
+          });
+        }`,
+    });
+    await page.until("window.isHeld");
+    await page.evaluate(
+      `void (location.hash = ${JSON.stringify(second.hash)})`,
+    );
+    await page.until("document.body.innerText.includes('second')");
+    assert.doesNotMatch(await page.evaluate("sessionStorage.seen"), /first/);
+  });
+
   test("a warning shows nothing from the batch", async () => {
     const mine = seal(content());
     const theirs = seal(content([{ to: person("Ben"), text: "swapped" }]));
@@ -312,7 +349,7 @@ describe("in Chrome", { skip }, () => {
     await page.heading("Don't approve this");
     const text = await page.text();
     assert.doesNotMatch(text, /swapped|hola|123456/);
-    assert.match(text, /Reply c/);
+    assert.match(text, /reply c/);
     assert.equal(await page.evaluate("document.querySelector('ol')"), null);
   });
 
@@ -341,7 +378,7 @@ describe("in Chrome", { skip }, () => {
     const { hash } = seal(content());
     for (const [link, heading] of [
       [hash, "Nothing to approve here"],
-      ["#2/anything", "This page can't open that link"],
+      ["#3/anything", "This page can't open that link"],
       [hash.slice(0, -5), "Open the link from lata's text"],
     ] as const) {
       const page = await chrome.open(link, holding());

@@ -1,4 +1,9 @@
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+} from "node:crypto";
 import type { Recipient, Text } from "../docs/batch.js";
 
 export const HOST = "mac.example.com";
@@ -15,8 +20,30 @@ export const content = (texts: Text[] = [{ to: person(), text: "hola" }]) => ({
   texts,
 });
 
+/** A made-up passkey's ID. */
+export const CREDENTIAL = Buffer.from("made-up passkey").toString("base64url");
+
+/** What lata seals for the app on a paired phone. */
+export function pushContent(texts?: Text[], credential = CREDENTIAL) {
+  const { code: _, ...rest } = content(texts);
+  return { ...rest, credential };
+}
+
+/** lata's answer about a batch, with its proof. */
+export function resultFor(
+  { key }: { key: string },
+  result: "approved" | "cancelled",
+  count: number,
+) {
+  const hmac = (secret: Uint8Array, text: string) =>
+    createHmac("sha256", secret).update(text).digest();
+  const resultKey = hmac(Buffer.from(key, "base64url"), "result");
+  const proof = hmac(resultKey, `${result} ${count}`).toString("base64url");
+  return Buffer.from(JSON.stringify({ result, count, proof }));
+}
+
 /** Does what lata's seal() does. A string is encrypted as it is. */
-export function seal(from: unknown, host = HOST) {
+export function seal(from: unknown, host = HOST, format = 1) {
   const key = randomBytes(32);
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -31,6 +58,7 @@ export function seal(from: unknown, host = HOST) {
     sealed,
     host,
     id,
-    hash: `#1/${host}/${id}/${key.toString("base64url")}`,
+    key: key.toString("base64url"),
+    hash: `#${format}/${host}/${id}/${key.toString("base64url")}`,
   };
 }

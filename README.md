@@ -8,37 +8,36 @@
 
 # etiqueta
 
-**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It is the page behind the link that [lata](https://github.com/hilosylatas/lata) texts you when an agent wants to send something. It shows every recipient and text, so that you can check them before you approve.
+**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It shows what an agent wants to send through [lata](https://github.com/hilosylatas/lata), with every recipient and text, so that you can check it before you approve. You can add it to your iPhone's Home Screen, where it is called lata, and approve there, or open it from a link that lata texts you.
 
-> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only when you open a link from lata.
+> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone) or open a link from lata.
 
 ## How it works
 
 ```mermaid
 flowchart LR
     subgraph mac["Your Mac"]
-        lata["<b>lata</b><br/>encrypts the texts"]
+        lata["<b>lata</b><br/>encrypts the texts,<br/>checks your signature"]
     end
-    hilo["<b>hilo</b><br/>passes them on,<br/>but can't read them"]
+    push["<b>Apple's push service</b><br/>can't read it"]
+    hilo["<b>hilo</b><br/>passes things on,<br/>but can't read the texts<br/>or approve them"]
     subgraph phone["Your phone"]
-        messages["<b>Messages</b>"]
-        page["<b>etiqueta</b><br/>checks, decrypts<br/>and shows the texts"]
+        app["<b>etiqueta</b><br/>checks, decrypts<br/>and shows the texts"]
     end
-    lata -- "1. code and link" --> messages
-    messages -- "link, with the key" --> page
-    lata -- "2. encrypted texts" --> hilo --> page
-    messages -- "3. your reply" --> lata
+    lata -- "1. notification, with the key" --> push --> app
+    lata -- "2. encrypted texts" --> hilo --> app
+    app -- "3. your signature" --> hilo --> lata
 ```
 
-1. lata encrypts what is waiting with a new key, and texts you a code and a link.
-2. The page gets the encrypted texts from your [hilo](https://github.com/hilosylatas/hilo), checks that they are exactly what lata encrypted, and decrypts them in your browser.
-3. You approve or cancel by replying to lata's text. The page can't do either.
+1. lata encrypts what is waiting with a new key, and sends your phone a notification. The key is inside, encrypted to your phone.
+2. The app gets the encrypted texts from your [hilo](https://github.com/hilosylatas/hilo), checks that they are exactly what lata encrypted, and decrypts them.
+3. You approve with a passkey. It signs the hash of the encrypted texts, so it approves exactly what you saw. lata checks the signature on your Mac. Cancelling doesn't take the passkey, only a proof made with the key from the notification.
 
-The key and the encrypted texts reach your phone separately: the key in lata's text, and the encrypted texts through hilo. They meet only in the page.
+If you haven't paired a phone, lata can text you the link and a code instead. The page then only shows the texts, and you approve by replying to lata.
 
 hilo can be reached from the internet, so lata doesn't trust it to show you what is waiting. That is why this page is separate. For the reasoning, see [lata's design](https://github.com/hilosylatas/lata/blob/main/docs/design.md#approval-from-a-phone).
 
-The link looks like this. Browsers don't send the part after the `#` to any server.
+A link looks like this. Browsers don't send the part after the `#` to any server.
 
 ```
 https://e.hilosylatas.dev/#<format version>/<your hilo>/<hash of the encrypted texts>/<key>
@@ -46,17 +45,20 @@ https://e.hilosylatas.dev/#<format version>/<your hilo>/<hash of the encrypted t
 
 ## Security
 
-- **hilo can't read or change the texts.** It doesn't have the key, and the page refuses anything that doesn't match the hash in the link.
-- **You do trust whoever publishes the page.** They could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
+- **hilo can't read, change or approve the texts.** It doesn't have the key or your passkey, and the page refuses anything that doesn't match the hash.
+- **hilo can't fake success.** The app says "Approved", "Cancelled" or "Paired" only if the result has lata's proof. hilo could still lose your answer, or say falsely that it failed.
+- **You do trust whoever publishes the page.** They can't approve without you, but they could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
 - **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
-- **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch.
-- **The page stores nothing,** but the link stays in Messages and in your browser's history. hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
+- **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch, and you can't approve it there.
+- **In a browser, the page stores nothing,** but a link from a text stays in Messages and in your browser's history.
+- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, and the hostname of your hilo, also before it knows that pairing worked.
+- hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
 - The page's host and your hilo's relay can see your IP address.
-- The page has no dependencies, and loads nothing from other sites. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page. Such a site wouldn't have your link, and there is nothing on the page that approves anything.
+- The page has no dependencies, and loads nothing from other sites. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page, so the page refuses to show anything inside a frame, and lata refuses a signature made in one.
 
 ## Host your own copy
 
-Publish the `docs` folder on any static host with https. On GitHub Pages, fork this repo, delete `docs/CNAME` or put your own domain in it, and publish the `docs` folder of the main branch. Then set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address.
+Publish the `docs` folder on any static host with https. On GitHub Pages, fork this repo, delete `docs/CNAME` or put your own domain in it, and publish the `docs` folder of the main branch. Then set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address. A passkey works only on the site where it was created, so if the address changes, pair your phone again.
 
 ## Development
 
