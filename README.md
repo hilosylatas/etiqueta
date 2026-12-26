@@ -10,7 +10,7 @@
 
 **etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It is the page behind the link that [lata](https://github.com/hilosylatas/lata) texts you when an agent wants to send something. It shows every recipient and text, so that you can check them before you approve.
 
-> **Status: early development.** The page isn't published yet.
+> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only when you open a link from lata.
 
 ## How it works
 
