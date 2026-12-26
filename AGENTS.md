@@ -21,7 +21,7 @@ A static page that shows the texts an agent wants to send through [lata](https:/
 2. **Never leave anything out.** If part of a batch can't be shown, or doesn't fit on the screen, refuse all of it.
 3. **Everything from hilo and in the link is hostile,** and so are names and texts. Add them to the page only as text, never as HTML.
 4. **No dependencies in the page, and nothing from other sites.** Don't loosen the content security policy.
-5. **Never log or send** what the page opens, or any part of the link except the ID, which goes to hilo. **Store only** what `saved.js` does, and only in the installed app: the latest link, until it is answered or gone, the times of its notification, and the paired hostname, also while it isn't confirmed. A page in a browser stores nothing.
+5. **Never log or send** what the page opens, or any part of the link except the ID, which goes to hilo. **Store only** what `saved.js` does, and only in the installed app: the latest link, until it is answered or gone, the times of its notification and of the last test, and the paired hostname, also while it isn't confirmed. A page in a browser stores nothing.
 6. **Old links must keep working.** The format belongs to lata's `src/send/approval.ts`. A breaking change needs a new version number there, and the page must open both. Pairing and answers belong to lata's `src/phone/`, and `test/fixtures/` has examples from its real code.
 7. **Never offer to approve** a batch unless all of it is on the screen, and sign only the ID of that batch. Never replace what is shown unless the user just came back or tapped a notification.
 8. Tests use made-up names, numbers and texts.

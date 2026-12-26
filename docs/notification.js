@@ -8,7 +8,7 @@ const VERSION = 2;
  * always be something: iOS stops notifications from an app that shows nothing.
  *
  * @param {any} message
- * @returns {{ title: string, body: string, link: { hash: string, at: number } | null, host: string | null }} `host` is where lata says the phone is paired.
+ * @returns {{ title: string, body: string, link: { hash: string, at: number } | null, host: string | null, isTest: boolean }} `host` is where lata says the phone is paired.
  */
 export function readNotification(message) {
   if (message?.test === true) {
@@ -17,6 +17,7 @@ export function readNotification(message) {
       body: "You'll get one when an agent wants to send something.",
       link: null,
       host: typeof message.host === "string" ? message.host : null,
+      isTest: true,
     };
   }
   const { v, at, host, id, key, count } = message ?? {};
@@ -32,6 +33,7 @@ export function readNotification(message) {
       body: "This app can't open it. Check it on your Mac.",
       link: null,
       host: null,
+      isTest: false,
     };
   }
   return {
@@ -39,5 +41,6 @@ export function readNotification(message) {
     body: "An agent wants to send this from your Mac.",
     link: { hash, at },
     host,
+    isTest: false,
   };
 }

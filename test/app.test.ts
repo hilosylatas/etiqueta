@@ -521,6 +521,98 @@ describe("the app, in Chrome", { skip }, () => {
     await page.until("document.body.innerText.includes('second')");
   });
 
+  test("says that notifications work once the test arrives", async () => {
+    const { page } = await pairedApp();
+    // What the worker does, while the app is still open.
+    const arrive = () =>
+      page.evaluate(
+        "import('./saved.js').then(({ saveTest }) => saveTest()).then(() => void navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'arrived' })))",
+      );
+    await arrive();
+    await page.heading("Notifications work");
+    assert.match(await page.text(), /all set/);
+    assert.ok((await page.text()).includes(HOST));
+    // It is only news once.
+    await page.evaluate("void location.reload()");
+    await page.heading("Notifications are off");
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("a test that arrives doesn't replace a batch or a result", async () => {
+    const { page, credential, answerWith } = await pairedApp();
+    const batch = seal(pushContent(undefined, credential.id), HOST, 2);
+    answerWith((_, answer) => ({
+      status: 200,
+      body: answer ? resultFor(batch, "approved", 1) : batch.sealed,
+    }));
+    await saveLink(page, batch.hash);
+    await comeBack(page);
+    await page.heading("1 text to approve");
+    const arrive = async () => {
+      await page.evaluate(
+        "import('./saved.js').then(({ saveTest }) => saveTest()).then(() => void navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'arrived' })))",
+      );
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    };
+    await arrive();
+    assert.match(await page.text(), /^1 text to approve/);
+    await tap(page, "Approve 1 text");
+    await page.heading("Approved");
+    await arrive();
+    assert.match(await page.text(), /^Approved/);
+  });
+
+  test("moves on from a result once the user has seen it", async () => {
+    const setHidden = (page: Page, value: boolean) =>
+      page.evaluate(`{
+        Object.defineProperty(document, "hidden", { value: ${value}, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }`);
+    const tapNotification = (page: Page) =>
+      page.evaluate(
+        "void navigator.serviceWorker.dispatchEvent(new MessageEvent('message', { data: 'opened' }))",
+      );
+    // The made-up subscription is lost with the reload, so this is the page
+    // that says "Nothing to approve" on a real phone.
+    const idle = "Notifications are off";
+
+    // Left, and came back.
+    const { page } = await pairedApp();
+    await setHidden(page, true);
+    await setHidden(page, false);
+    await page.heading(idle);
+
+    // Tapped a notification without leaving.
+    const { page: open } = await pairedApp();
+    await tapNotification(open);
+    await open.heading(idle);
+
+    // Got the result while away, and came back by tapping a notification.
+    const { page: away, credential, answerWith } = await pairedApp();
+    const batch = seal(pushContent(undefined, credential.id), HOST, 2);
+    answerWith((_, answer) => ({
+      status: 200,
+      body: answer ? resultFor(batch, "approved", 1) : batch.sealed,
+    }));
+    await saveLink(away, batch.hash);
+    await comeBack(away);
+    await away.heading("1 text to approve");
+    await away.evaluate(HOLD);
+    await tap(away, "Approve 1 text");
+    await away.until("window.asked");
+    await setHidden(away, true);
+    await away.evaluate("release()");
+    await away.heading("Approved");
+    await setHidden(away, false);
+    await tapNotification(away);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.match(await away.text(), /^Approved/);
+    // Now they have seen it.
+    await setHidden(away, true);
+    await setHidden(away, false);
+    await away.heading(idle);
+  });
+
   test("a result that came while the user was away stays until seen", async () => {
     const { page, credential, answerWith } = await pairedApp();
     const batch = seal(pushContent(undefined, credential.id), HOST, 2);

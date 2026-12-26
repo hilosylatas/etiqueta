@@ -119,6 +119,20 @@ export async function confirmHost(host) {
   return isNew;
 }
 
+/** A test that arrived long ago isn't news. */
+const TEST_MS = 60 * 60 * 1000;
+
+export const saveTest = () =>
+  withStore("readwrite", (store) => store.put(Date.now(), "test"));
+
+export async function hasTest() {
+  const at = await withStore("readonly", (store) => store.get("test"));
+  return at !== undefined && Date.now() - at < TEST_MS;
+}
+
+export const forgetTest = () =>
+  withStore("readwrite", (store) => store.delete("test"));
+
 /** The phone can't get notifications for that pairing any more. */
 export const forgetPairing = () =>
   withStore("readwrite", (store) => {
