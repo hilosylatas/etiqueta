@@ -293,7 +293,7 @@ test("a bad link never leads to a request", async () => {
   ]) {
     await expectNoRequest(link, "bad_link");
   }
-  for (const version of ["0", "1", "3", "10", "02"]) {
+  for (const version of ["0", "1", "4", "10", "02", "03"]) {
     await expectNoRequest(`#${version}/anything`, "update");
   }
 });

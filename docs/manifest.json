@@ -1,7 +1,7 @@
 {
   "name": "lata",
   "short_name": "lata",
-  "description": "Approve the texts that an agent wants to send",
+  "description": "Approve what an agent wants to send or read",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

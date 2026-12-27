@@ -54,6 +54,9 @@ ul {
 .to {
   font-weight: 600;
 }
+.who {
+  font-size: 1.25rem;
+}
 .to .quiet {
   font-weight: 400;
 }

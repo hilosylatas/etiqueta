@@ -8,7 +8,7 @@
 
 # etiqueta
 
-**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It shows what an agent wants to send through [lata](https://github.com/hilosylatas/lata), with every recipient and text, so that you can check it before you approve. You can add it to your iPhone's Home Screen, where it is called lata, and approve there.
+**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It shows what an agent wants to send through [lata](https://github.com/hilosylatas/lata), with every recipient and text, so that you can check it before you approve. It also asks you before agents can read texts from someone who isn't in your contacts. You can add it to your iPhone's Home Screen, where it is called lata, and approve there.
 
 > **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone).
 
@@ -34,12 +34,14 @@ flowchart LR
 3. You approve with a passkey. It signs the hash of the encrypted texts, so it approves exactly what you saw. lata checks the signature on your Mac. Cancelling doesn't take the passkey, only a proof made with the key from the notification.
 4. While the screen is open, the app asks lata every 4 seconds how many of the texts were sent. It doesn't keep this, so if you close the app, ask your agent how it went, or check on your Mac.
 
+When an agent asks to read someone's texts, the same steps carry their number or email, how often they wrote and when, but not what they wrote. There is nothing to follow afterwards.
+
 hilo can be reached from the internet, so lata doesn't trust it to show you what is waiting. That is why this page is separate. For the reasoning, see [lata's design](https://github.com/hilosylatas/lata/blob/main/docs/design.md#approval-from-a-phone).
 
 A link looks like this. Browsers don't send the part after the `#` to any server.
 
 ```
-https://e.hilosylatas.dev/#<format version>/<your hilo>/<hash of the encrypted texts>/<key>
+https://e.hilosylatas.dev/#<format>/<your hilo>/<hash of the encrypted texts>/<key>
 ```
 
 ## Security
@@ -67,6 +69,7 @@ You need Node 26. The browser tests also need Chrome, and are skipped without it
 npm ci
 npm test
 npm run preview   # opens the page in Chrome with made-up texts
+npm run preview -- sender   # the same, with a sender to allow
 ```
 
 If you're using a coding agent, it should read [AGENTS.md](AGENTS.md).

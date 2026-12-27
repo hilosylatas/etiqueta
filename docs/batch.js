@@ -1,23 +1,33 @@
 import { decode, encode, readBytes, TooLong } from "./bytes.js";
 
-// Gets the texts that are waiting from the user's hilo, and opens them. hilo
-// isn't trusted: the link from lata says what the encrypted batch must hash to,
-// and holds the key.
+// Gets what is waiting from the user's hilo, and opens it: a batch of texts, or a
+// sender that an agent asked to allow. hilo isn't trusted: the link from lata says
+// what the encrypted content must hash to, and holds the key.
 
 /**
  * @typedef {{ name: string | null, handle: string }} Person Null if the user's contacts don't have them.
  * @typedef {{ kind: "group", members: Person[], last_used: string | null, title: string | null }} Group
  * @typedef {({ kind: "person" } & Person) | Group | { kind: "missing_group" }} Recipient
  * @typedef {{ to: Recipient, text: string }} Text
- * @typedef {{ host: string, id: string, key: string }} Link
+ * @typedef {{ host: string, id: string, key: string, isSender: boolean }} Link
  * @typedef {{ host: string, id: string, key: string, credential: string }} Approval What it takes to answer here, with the passkey that lata expects.
  * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null }} Content How many more texts approving allows, or null if only these.
  * @typedef {{ kind: "batch", host: string } & Content & { approval: Approval }} Batch
+ * @typedef {{ direct: number, groups: number, lastAt: Date | null }} History How many texts someone sent the user, and to groups that the user is in.
+ * @typedef {{ expiresAt: Date, sender: string, history: History }} SenderContent
+ * @typedef {{ kind: "sender", host: string } & SenderContent & { approval: Approval }} SenderRequest
  * @typedef {{ kind: "gone" | "try_again" | "warning" | "update" | "bad_link" }} Problem
  */
 
-/** The version of the link and the batch that this page can open. */
-const FORMAT = "2";
+/** The versions of the link that this page can open. */
+const BATCH_FORMAT = "2";
+const SENDER_FORMAT = "3";
+/**
+ * The same rules as lata's: a phone number, a plain email or a short code. So
+ * nothing else can appear where the user looks for who it is.
+ */
+const SENDER =
+  /^(?:\+[1-9]\d{6,14}|[a-z0-9._%+'-]{1,64}@[a-z0-9.-]{1,190}|\d{3,6})$/;
 /** The same rule as lata's, so that nothing but a hostname fits. */
 const HOST = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 /** 32 bytes as base64url. */
@@ -39,20 +49,21 @@ export function readLink(hash) {
   // First, because another version may look different after this.
   const version = /^#(\d+)\//.exec(hash)?.[1];
   if (version === undefined) return { kind: "bad_link" };
-  if (version !== FORMAT) return { kind: "update" };
+  const isSender = version === SENDER_FORMAT;
+  if (!isSender && version !== BATCH_FORMAT) return { kind: "update" };
   const [, host = "", id = "", key = "", ...rest] = hash.split("/");
   const isValid =
     HOST.test(host) &&
     BYTES_32.test(id) &&
     BYTES_32.test(key) &&
     rest.length === 0;
-  return isValid ? { host, id, key } : { kind: "bad_link" };
+  return isValid ? { host, id, key, isSender } : { kind: "bad_link" };
 }
 
 /**
  * @param {string} hash The part of the address from the "#".
  * @param {{ fetch?: typeof fetch, timeoutMs?: number }} [options] For tests.
- * @returns {Promise<Batch | Problem>}
+ * @returns {Promise<Batch | SenderRequest | Problem>}
  */
 export async function openBatch(hash, options = {}) {
   const { fetch = globalThis.fetch, timeoutMs = TIMEOUT_MS } = options;
@@ -76,7 +87,11 @@ export async function openBatch(hash, options = {}) {
     return { kind: error instanceof TooLong ? "warning" : "try_again" };
   }
   try {
-    return { kind: "batch", host: link.host, ...(await unseal(sealed, link)) };
+    const { host } = link;
+    const { content, approval } = await unseal(sealed, link);
+    return link.isSender
+      ? { kind: "sender", host, approval, ...readSender(content) }
+      : { kind: "batch", host, approval, ...readContent(content) };
   } catch {
     return { kind: "warning" };
   }
@@ -104,9 +119,8 @@ async function unseal(sealed, link) {
   );
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const content = JSON.parse(decoder.decode(opened));
-  const shown = readContent(content);
   const credential = readCredential(content);
-  return { approval: { host, id, key, credential }, ...shown };
+  return { content, approval: { host, id, key, credential } };
 }
 
 /** @param {any} content */
@@ -142,6 +156,38 @@ function readContent(content) {
     expiresAt,
     texts: texts.map(({ to, text }) => ({ to, text })),
     alsoAllows: also_allows ?? null,
+  };
+}
+
+/** @param {any} value */
+const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
+
+/** @param {any} value */
+const isDate = (value) =>
+  typeof value === "string" && !Number.isNaN(new Date(value).getTime());
+
+/**
+ * As strict as for a batch.
+ *
+ * @param {any} content
+ * @returns {SenderContent}
+ */
+function readSender({ kind, expires_at, sender, texts }) {
+  const isValid =
+    kind === "sender" &&
+    isDate(expires_at) &&
+    typeof sender === "string" &&
+    SENDER.test(sender) &&
+    isCount(texts?.direct) &&
+    isCount(texts.groups) &&
+    (texts.last_at === null || isDate(texts.last_at));
+  if (!isValid) throw new Mismatch();
+  const { direct, groups, last_at } = texts;
+  const lastAt = last_at === null ? null : new Date(last_at);
+  return {
+    expiresAt: new Date(expires_at),
+    sender,
+    history: { direct, groups, lastAt },
   };
 }
 

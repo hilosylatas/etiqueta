@@ -28,6 +28,7 @@ import {
   prove,
   resultFor,
   seal,
+  senderContent,
   sentBy,
 } from "./helpers.ts";
 
@@ -101,7 +102,7 @@ test("always has something to show for a notification", () => {
     null,
     "text",
     {},
-    { ...good, v: 3 },
+    { ...good, v: 4 },
     { ...good, host: "mac.example.com/x" },
     { ...good, id: "short" },
     { ...good, count: "<b>" },
@@ -495,6 +496,62 @@ describe("the app, in Chrome", { skip }, () => {
     await page.evaluate("void location.reload()");
     await page.heading("Notifications are off");
     assert.deepEqual(page.problems, []);
+  });
+
+  for (const [label, heading, action, result] of [
+    ["Allow", "Allowed", "approve", "approved"],
+    ["Don't allow", "Not allowed", "cancel", "cancelled"],
+  ] as const) {
+    test(`answers "${label}" about a sender`, async () => {
+      const { page, credential, answerWith } = await pairedApp();
+      const from = senderContent("+16175550123", credential.id);
+      const request = seal(from, HOST, 3);
+      const answers: string[] = [];
+      answerWith((_, answer) => {
+        if (answer === undefined) return { status: 200, body: request.sealed };
+        answers.push(answer);
+        return { status: 200, body: resultFor(request, result, 1) };
+      });
+      await saveLink(page, request.hash);
+      await comeBack(page);
+      await page.heading("Allow this sender?");
+      const text = await page.text();
+      const allowing =
+        "AI agents will be able to read this sender's texts, including those already received, and reply to a message from them without asking you.";
+      const parts = ["+1 617 555 0123", "Texted you 3 times", allowing, HOST];
+      const places = parts.map((part) => text.indexOf(part));
+      assert.ok(places.every((place, i) => place > (places[i - 1] ?? 0)));
+
+      await tap(page, label);
+      await page.heading(heading);
+      // It doesn't go on to ask how sending goes.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      assert.equal(answers.length, 1);
+      const sent = JSON.parse(answers[0] ?? "");
+      assert.equal(sent.action, action);
+      if (action === "approve") {
+        const data = Buffer.from(sent.client_data, "base64url").toString();
+        assert.equal(JSON.parse(data).challenge, request.id);
+      }
+      assert.equal(await latest(page), null);
+      assert.deepEqual(page.problems, []);
+    });
+  }
+
+  test("a sender that was replaced isn't called allowed", async () => {
+    const { page, credential, answerWith } = await pairedApp();
+    const from = senderContent("+16175550123", credential.id);
+    const request = seal(from, HOST, 3);
+    answerWith((_, answer) =>
+      answer === undefined
+        ? { status: 200, body: request.sealed }
+        : { status: 404 },
+    );
+    await saveLink(page, request.hash);
+    await comeBack(page);
+    await page.heading("Allow this sender?");
+    await tap(page, "Allow");
+    await page.heading("Nothing to approve here");
   });
 
   test("says what else approving allows, above the button", async () => {
@@ -1421,7 +1478,7 @@ describe("the app, in Chrome", { skip }, () => {
     answerWith(() => null);
     await saveLink(page, seal(content()).hash);
     await comeBack(page);
-    await page.heading("Couldn't get the texts");
+    await page.heading("Couldn't get the request");
     await tap(page, "Pair again");
     await page.heading("Pair this phone");
   });
