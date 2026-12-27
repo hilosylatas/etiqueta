@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { openBatch } from "../docs/batch.js";
-import fixture from "./fixtures/from-lata.json" with { type: "json" };
-import { content, HOST, person, pushContent, seal } from "./helpers.ts";
+import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
+import { content, HOST, person, seal } from "./helpers.ts";
 
 type Answer = () => Response | Promise<Response>;
 
@@ -22,15 +22,16 @@ async function open(hash: string, answer: Answer) {
 const bytes = (from: Uint8Array) => () => new Response(Uint8Array.from(from));
 
 test("opens what lata's own code sealed", async () => {
-  const { hash } = new URL(fixture.link);
+  const { host, id, key } = fixture.notification;
+  const hash = `#2/${host}/${id}/${key}`;
   const sealed = Buffer.from(fixture.sealed, "base64");
   const { result } = await open(hash, bytes(sealed));
-  const { code, expires_at, texts } = fixture.content;
+  const { credential, expires_at, texts } = fixture.content;
   const expiresAt = new Date(expires_at);
   assert.deepEqual(result, {
     kind: "batch",
-    host: HOST,
-    code,
+    host,
+    approval: { host, id, key, credential },
     expiresAt,
     texts,
     // From before lata said this, so the page must still open it.
@@ -39,16 +40,11 @@ test("opens what lata's own code sealed", async () => {
 });
 
 test("reads how many more texts approving allows", async () => {
-  for (const [from, format] of [
-    [content(), 1],
-    [pushContent(), 2],
-  ] as const) {
-    for (const also_allows of [1, 10, 1000]) {
-      const { sealed, hash } = seal({ ...from, also_allows }, HOST, format);
-      const { result } = await open(hash, bytes(sealed));
-      assert.ok(result.kind === "batch");
-      assert.equal(result.alsoAllows, also_allows);
-    }
+  for (const also_allows of [1, 10, 1000]) {
+    const { sealed, hash } = seal({ ...content(), also_allows });
+    const { result } = await open(hash, bytes(sealed));
+    assert.ok(result.kind === "batch");
+    assert.equal(result.alsoAllows, also_allows);
   }
 });
 
@@ -111,7 +107,7 @@ test("the hash alone catches a swap by someone who has the key", async () => {
   const theirs = seal(content([{ to: person("Ana"), text: "swapped" }]));
   const [, , , key] = theirs.hash.split("/");
   const { result } = await open(
-    `#1/${HOST}/${mine.id}/${key}`,
+    `#2/${HOST}/${mine.id}/${key}`,
     bytes(theirs.sealed),
   );
   assert.deepEqual(result, { kind: "warning" });
@@ -120,11 +116,11 @@ test("the hash alone catches a swap by someone who has the key", async () => {
 test("warns if the key doesn't fit, or there is nothing to decrypt", async () => {
   const { sealed, id } = seal(content());
   const key = randomBytes(32).toString("base64url");
-  const wrongKey = await open(`#1/${HOST}/${id}/${key}`, bytes(sealed));
+  const wrongKey = await open(`#2/${HOST}/${id}/${key}`, bytes(sealed));
   assert.deepEqual(wrongKey.result, { kind: "warning" });
   for (const short of [Buffer.alloc(0), Buffer.alloc(5), Buffer.alloc(12)]) {
     const hash = createHash("sha256").update(short).digest("base64url");
-    const { result } = await open(`#1/${HOST}/${hash}/${key}`, bytes(short));
+    const { result } = await open(`#2/${HOST}/${hash}/${key}`, bytes(short));
     assert.deepEqual(result, { kind: "warning" });
   }
 });
@@ -136,9 +132,8 @@ test("warns if anything about the content is unexpected", async () => {
     "null",
     [],
     {},
-    { ...good, code: "12345" },
-    { ...good, code: "1234567" },
-    { ...good, code: 123456 },
+    { ...good, credential: "" },
+    { ...good, credential: 1 },
     { ...good, expires_at: "soon" },
     { ...good, expires_at: null },
     { ...good, texts: [] },
@@ -271,17 +266,17 @@ test("a bad link never leads to a request", async () => {
   for (const link of [
     "",
     "#",
-    "#1",
-    "#1/",
+    "#2",
+    "#2/",
     hash.slice(1),
-    `#1/${HOST}/${id}`,
-    `#1/${HOST}/${id}/`,
+    `#2/${HOST}/${id}`,
+    `#2/${HOST}/${id}/`,
     hash.slice(0, -1),
     `${hash}A`,
     `${hash}/`,
     `${hash}/more`,
     `${hash}\n`,
-    `#1/${HOST}/${id.slice(1)}./${key}`,
+    `#2/${HOST}/${id.slice(1)}./${key}`,
     ...[
       "",
       "localhost",
@@ -294,11 +289,11 @@ test("a bad link never leads to a request", async () => {
       "mac..example.com",
       "[::1]",
       `${"a".repeat(250)}.com`,
-    ].map((host) => `#1/${host}/${id}/${key}`),
+    ].map((host) => `#2/${host}/${id}/${key}`),
   ]) {
     await expectNoRequest(link, "bad_link");
   }
-  for (const version of ["0", "3", "10", "01"]) {
+  for (const version of ["0", "1", "3", "10", "02"]) {
     await expectNoRequest(`#${version}/anything`, "update");
   }
 });

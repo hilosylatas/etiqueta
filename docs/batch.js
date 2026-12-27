@@ -9,18 +9,15 @@ import { decode, encode, readBytes, TooLong } from "./bytes.js";
  * @typedef {{ kind: "group", members: Person[], last_used: string | null, title: string | null }} Group
  * @typedef {({ kind: "person" } & Person) | Group | { kind: "missing_group" }} Recipient
  * @typedef {{ to: Recipient, text: string }} Text
- * @typedef {{ format: string, host: string, id: string, key: string }} Link
+ * @typedef {{ host: string, id: string, key: string }} Link
  * @typedef {{ host: string, id: string, key: string, credential: string }} Approval What it takes to answer here, with the passkey that lata expects.
  * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null }} Content How many more texts approving allows, or null if only these.
- * @typedef {{ kind: "batch", host: string } & Content & ({ code: string } | { approval: Approval })} Batch With a code, the user answers in Messages instead.
+ * @typedef {{ kind: "batch", host: string } & Content & { approval: Approval }} Batch
  * @typedef {{ kind: "gone" | "try_again" | "warning" | "update" | "bad_link" }} Problem
  */
 
-/**
- * The versions of the link and the batch that this page can open. lata texts
- * the first to the user, and sends the second to the app on a paired phone.
- */
-const FORMATS = ["1", "2"];
+/** The version of the link and the batch that this page can open. */
+const FORMAT = "2";
 /** The same rule as lata's, so that nothing but a hostname fits. */
 const HOST = /^(?=.{1,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
 /** 32 bytes as base64url. */
@@ -42,14 +39,14 @@ export function readLink(hash) {
   // First, because another version may look different after this.
   const version = /^#(\d+)\//.exec(hash)?.[1];
   if (version === undefined) return { kind: "bad_link" };
-  if (!FORMATS.includes(version)) return { kind: "update" };
+  if (version !== FORMAT) return { kind: "update" };
   const [, host = "", id = "", key = "", ...rest] = hash.split("/");
   const isValid =
     HOST.test(host) &&
     BYTES_32.test(id) &&
     BYTES_32.test(key) &&
     rest.length === 0;
-  return isValid ? { format: version, host, id, key } : { kind: "bad_link" };
+  return isValid ? { host, id, key } : { kind: "bad_link" };
 }
 
 /**
@@ -90,7 +87,7 @@ export async function openBatch(hash, options = {}) {
  * @param {Link} link
  */
 async function unseal(sealed, link) {
-  const { format, host, id, key } = link;
+  const { host, id, key } = link;
   const digest = await crypto.subtle.digest("SHA-256", sealed);
   if (encode(new Uint8Array(digest)) !== id) throw new Mismatch();
   const imported = await crypto.subtle.importKey(
@@ -108,15 +105,8 @@ async function unseal(sealed, link) {
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const content = JSON.parse(decoder.decode(opened));
   const shown = readContent(content);
-  if (format === "1") return { code: readCode(content), ...shown };
   const credential = readCredential(content);
   return { approval: { host, id, key, credential }, ...shown };
-}
-
-/** @param {any} content */
-function readCode({ code }) {
-  if (typeof code !== "string" || !/^\d{6}$/.test(code)) throw new Mismatch();
-  return code;
 }
 
 /** @param {any} content */

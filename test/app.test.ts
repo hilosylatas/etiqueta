@@ -20,12 +20,12 @@ import {
 import { type Hilo, hasChrome, launch, PAGE } from "./browser.ts";
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
 import {
+  content,
   HOST,
   isQuestion,
   person,
   progressFor,
   prove,
-  pushContent,
   resultFor,
   seal,
   sentBy,
@@ -68,7 +68,7 @@ test("opens what lata sends to a paired phone", async () => {
   const result = await openBatch(link.hash, {
     fetch: async () => new Response(Uint8Array.from(sealed)),
   });
-  assert.ok(result.kind === "batch" && "approval" in result);
+  assert.ok(result.kind === "batch");
   const { host, id, key } = fixture.notification;
   const { credential, texts } = fixture.content;
   assert.deepEqual(result.approval, { host, id, key, credential });
@@ -79,7 +79,7 @@ test("opens what lata sends to a paired phone", async () => {
 
 test("warns if lata doesn't say which passkey to use", async () => {
   for (const credential of [undefined, "", 1, "a b"]) {
-    const { hash, sealed } = seal({ ...pushContent(), credential }, HOST, 2);
+    const { hash, sealed } = seal({ ...content(), credential });
     const result = await openBatch(hash, {
       fetch: async () => new Response(Uint8Array.from(sealed)),
     });
@@ -125,7 +125,7 @@ test("reads only a whole link for pairing", () => {
     link.replace("#pair/1", "#pair/2"),
     link.replace(HOST, "localhost"),
     link.replace(HOST, "user@mac.example.com"),
-    seal(pushContent()).hash,
+    seal(content()).hash,
   ]) {
     assert.equal(readPairing(bad), null, bad);
   }
@@ -163,7 +163,7 @@ test("believes a result only with lata's own proof", async (t) => {
     return answerBatch(batch, {}, expected);
   };
   assert.deepEqual(await send(cancelled), { kind: "done", count: 3 });
-  const other = seal(pushContent(), HOST, 2);
+  const other = seal(content());
   for (const wrong of [
     { ...cancelled, proof: undefined },
     { ...cancelled, proof: "" },
@@ -180,7 +180,7 @@ test("believes a result only with lata's own proof", async (t) => {
 });
 
 test("believes only a fresh reply about how sending goes", async () => {
-  const batch = seal(pushContent(), HOST, 2);
+  const batch = seal(content());
   const questions: string[] = [];
   const ask = (respond: (question: string) => Response) =>
     askProgress(batch, {
@@ -277,7 +277,7 @@ test("says plainly how sending went", () => {
 });
 
 test("stops reading an endless reply", async () => {
-  const batch = seal(pushContent(), HOST, 2);
+  const batch = seal(content());
   let sent = 0;
   let cancelled = 0;
   const endless = async () =>
@@ -451,7 +451,7 @@ describe("the app, in Chrome", { skip }, () => {
       { to: person("Ana"), text: "first" },
       { to: person("Ben", "+15550100002"), text: "second" },
     ];
-    const batch = seal(pushContent(texts, credential.id), HOST, 2);
+    const batch = seal(content(texts, credential.id));
     const answers: string[] = [];
     answerWith((_, answer) => {
       if (answer === undefined) return { status: 200, body: batch.sealed };
@@ -499,8 +499,8 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("says what else approving allows, above the button", async () => {
     const { page, credential, answerWith } = await pairedApp();
-    const from = pushContent(undefined, credential.id);
-    const batch = seal({ ...from, also_allows: 10 }, HOST, 2);
+    const from = content(undefined, credential.id);
+    const batch = seal({ ...from, also_allows: 10 });
     const answers: string[] = [];
     answerWith((_, answer) => {
       if (answer === undefined) return { status: 200, body: batch.sealed };
@@ -523,7 +523,7 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("cancels without the passkey, and can try again", async () => {
     const { page, answerWith } = await pairedApp();
-    const batch = seal(pushContent(), HOST, 2);
+    const batch = seal(content());
     const answers: string[] = [];
     answerWith((_, answer) => {
       if (answer === undefined) return { status: 200, body: batch.sealed };
@@ -552,7 +552,7 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("a lost reply never looks like a failure", async () => {
     const { page, credential, answerWith } = await pairedApp();
-    const batch = seal(pushContent(undefined, credential.id), HOST, 2);
+    const batch = seal(content(undefined, credential.id));
     // Busy, then approved with the reply lost, then busy, then not waiting.
     const statuses = [503, 504, 503, 404];
     answerWith((_, answer) =>
@@ -585,7 +585,7 @@ describe("the app, in Chrome", { skip }, () => {
   test("nothing changes on screen until the user comes back", async () => {
     const { page, answerWith } = await pairedApp();
     const [first, second] = ["first", "second"].map((text) =>
-      seal(pushContent([{ to: person(), text }]), HOST, 2),
+      seal(content([{ to: person(), text }])),
     ) as [ReturnType<typeof seal>, ReturnType<typeof seal>];
     answerWith((url) => {
       const found = [first, second].find(({ id }) => url.endsWith(id));
@@ -607,8 +607,8 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("a batch that can't be shown can be cancelled, but not approved", async () => {
     const { page, answerWith } = await pairedApp();
-    const batch = seal(pushContent(), HOST, 2);
-    const other = seal(pushContent(), HOST, 2);
+    const batch = seal(content());
+    const other = seal(content());
     answerWith(() => ({ status: 200, body: other.sealed }));
     await saveLink(page, batch.hash);
     await comeBack(page);
@@ -616,7 +616,6 @@ describe("the app, in Chrome", { skip }, () => {
     const labels =
       "[...document.querySelectorAll('button')].map((each) => each.textContent)";
     assert.deepEqual(await page.evaluate(labels), ["Cancel"]);
-    assert.doesNotMatch(await page.text(), /reply c/);
   });
 
   /** Joined letters that a browser can't break into lines. */
@@ -634,7 +633,7 @@ describe("the app, in Chrome", { skip }, () => {
   test("a batch that no longer fits can't be approved, even after Face ID", async () => {
     const { page, credential, answerWith } = await pairedApp();
     const texts = [{ to: person(), text: wide }];
-    const batch = seal(pushContent(texts, credential.id), HOST, 2);
+    const batch = seal(content(texts, credential.id));
     const answers: string[] = [];
     answerWith((_, answer) => {
       if (answer !== undefined) answers.push(answer);
@@ -659,7 +658,7 @@ describe("the app, in Chrome", { skip }, () => {
   test("a newer batch waits until the user knows the result", async () => {
     const { page, credential, answerWith } = await pairedApp();
     const [first, second] = ["first", "second"].map((text) =>
-      seal(pushContent([{ to: person(), text }], credential.id), HOST, 2),
+      seal(content([{ to: person(), text }], credential.id)),
     ) as [ReturnType<typeof seal>, ReturnType<typeof seal>];
     answerWith((url, answer) => {
       if (answer !== undefined) {
@@ -733,7 +732,7 @@ describe("the app, in Chrome", { skip }, () => {
       to: person(),
       text: "hola",
     }));
-    const batch = seal(pushContent(texts, credential.id), HOST, 2);
+    const batch = seal(content(texts, credential.id));
     let progress: Partial<Progress> | number | "gone" = { waiting: count };
     let approval = 200;
     let isWaiting = true;
@@ -964,7 +963,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.evaluate(HOLD_REPLY);
     await app.approve();
     await page.until("window.release");
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     await comeBack(page);
     await pause(100);
     await page.evaluate("release()");
@@ -986,7 +985,7 @@ describe("the app, in Chrome", { skip }, () => {
     await app.approve();
     await app.says("0 of 2");
     await app.setHidden(true);
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     app.setProgress({ sent: 1, failed: 1 });
     await app.setHidden(false);
     await page.heading("Not everything was sent");
@@ -1085,7 +1084,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.evaluate(HOLD_QUESTION);
     await page.until("window.release");
     await app.setHidden(true);
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     app.setProgress({ sent: 2 });
     await page.evaluate("release()");
     await page.heading("Sent");
@@ -1103,7 +1102,7 @@ describe("the app, in Chrome", { skip }, () => {
       await page.evaluate(HOLD_REPLY);
       await tap(page, label);
       await page.until("window.release");
-      await saveLink(page, seal(pushContent(), HOST, 2).hash);
+      await saveLink(page, seal(content()).hash);
       await page.evaluate(SLOW_STORAGE);
       await comeBack(page);
       await page.until("late.length > 0");
@@ -1122,7 +1121,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.evaluate(HOLD_QUESTION);
     await page.until("window.release");
     await app.setHidden(true);
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     app.setProgress({ sent: 2 });
     await page.evaluate(SLOW_STORAGE);
     await app.setHidden(false);
@@ -1140,7 +1139,7 @@ describe("the app, in Chrome", { skip }, () => {
     await app.approve();
     await app.page.heading("Sent");
     await app.setHidden(true);
-    await saveLink(app.page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(app.page, seal(content()).hash);
     await app.setHidden(false);
     // hilo above has the same texts for every link, so they don't match it.
     await app.page.heading("Don't approve this");
@@ -1167,7 +1166,7 @@ describe("the app, in Chrome", { skip }, () => {
   });
 
   test("a page in a browser shows progress, and stores nothing", async () => {
-    const batch = seal(pushContent(), HOST, 2);
+    const batch = seal(content());
     const page = await chrome.open(
       batch.hash,
       (_, answer) => ({
@@ -1210,7 +1209,7 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("a test that arrives doesn't replace a batch or a result", async () => {
     const { page, credential, answerWith } = await pairedApp();
-    const batch = seal(pushContent(undefined, credential.id), HOST, 2);
+    const batch = seal(content(undefined, credential.id));
     answerWith((_, answer) => ({
       status: 200,
       body: answer ? sentBy(batch, answer, 1) : batch.sealed,
@@ -1259,7 +1258,7 @@ describe("the app, in Chrome", { skip }, () => {
 
     // Got the result while away, and came back by tapping a notification.
     const { page: away, credential, answerWith } = await pairedApp();
-    const batch = seal(pushContent(undefined, credential.id), HOST, 2);
+    const batch = seal(content(undefined, credential.id));
     answerWith((_, answer) => ({
       status: 200,
       body: answer ? sentBy(batch, answer, 1) : batch.sealed,
@@ -1286,7 +1285,7 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("a result that came while the user was away stays until seen", async () => {
     const { page, credential, answerWith } = await pairedApp();
-    const batch = seal(pushContent(undefined, credential.id), HOST, 2);
+    const batch = seal(content(undefined, credential.id));
     answerWith((_, answer) => ({
       status: 200,
       body: answer ? sentBy(batch, answer, 1) : batch.sealed,
@@ -1301,7 +1300,7 @@ describe("the app, in Chrome", { skip }, () => {
     await setHidden(true);
     await tap(page, "Approve 1 text");
     await page.heading("Approved");
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     await setHidden(false);
     await comeBack(page);
     await page.until("document.querySelector('.newer')");
@@ -1420,7 +1419,7 @@ describe("the app, in Chrome", { skip }, () => {
   test("a hilo that never answers doesn't stop the user from pairing", async () => {
     const { page, answerWith } = await pairedApp();
     answerWith(() => null);
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     await comeBack(page);
     await page.heading("Couldn't get the texts");
     await tap(page, "Pair again");
@@ -1485,7 +1484,7 @@ describe("the app, in Chrome", { skip }, () => {
   test("a batch that is gone is forgotten", async () => {
     const { page, answerWith } = await pairedApp();
     answerWith(() => ({ status: 404 }));
-    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await saveLink(page, seal(content()).hash);
     await comeBack(page);
     await page.heading("Nothing to approve here");
     await page.until(
@@ -1505,11 +1504,7 @@ describe("the app, in Chrome", { skip }, () => {
   });
 
   test("shows nothing inside another page", async () => {
-    const batch = seal(
-      pushContent([{ to: person(), text: "MARKER" }]),
-      HOST,
-      2,
-    );
+    const batch = seal(content([{ to: person(), text: "MARKER" }]));
     const page = await chrome.open(batch.hash, () => ({
       status: 200,
       body: batch.sealed,

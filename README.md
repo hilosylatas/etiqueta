@@ -8,9 +8,9 @@
 
 # etiqueta
 
-**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It shows what an agent wants to send through [lata](https://github.com/hilosylatas/lata), with every recipient and text, so that you can check it before you approve. You can add it to your iPhone's Home Screen, where it is called lata, and approve there, or open it from a link that lata texts you.
+**etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It shows what an agent wants to send through [lata](https://github.com/hilosylatas/lata), with every recipient and text, so that you can check it before you approve. You can add it to your iPhone's Home Screen, where it is called lata, and approve there.
 
-> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone) or open a link from lata.
+> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone).
 
 ## How it works
 
@@ -34,8 +34,6 @@ flowchart LR
 3. You approve with a passkey. It signs the hash of the encrypted texts, so it approves exactly what you saw. lata checks the signature on your Mac. Cancelling doesn't take the passkey, only a proof made with the key from the notification.
 4. While the screen is open, the app asks lata every 4 seconds how many of the texts were sent. It doesn't keep this, so if you close the app, ask your agent how it went, or check on your Mac.
 
-If you haven't paired a phone, lata can text you the link and a code instead. The page then only shows the texts, and you approve by replying to lata.
-
 hilo can be reached from the internet, so lata doesn't trust it to show you what is waiting. That is why this page is separate. For the reasoning, see [lata's design](https://github.com/hilosylatas/lata/blob/main/docs/design.md#approval-from-a-phone).
 
 A link looks like this. Browsers don't send the part after the `#` to any server.
@@ -51,7 +49,7 @@ https://e.hilosylatas.dev/#<format version>/<your hilo>/<hash of the encrypted t
 - **You do trust whoever publishes the page.** They can't approve without you, but they could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
 - **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
 - **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch, and you can't approve it there.
-- **In a browser, the page stores nothing,** but a link from a text stays in Messages and in your browser's history.
+- **In a browser, the page stores nothing,** but a link that you open there stays in your browser's history.
 - **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, and the hostname of your hilo, also before it knows that pairing worked.
 - hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
 - The page's host and your hilo's relay can see your IP address.
