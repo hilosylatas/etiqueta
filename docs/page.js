@@ -410,20 +410,10 @@ function batchView(batch) {
           ),
         ]),
     // Last, so that everything there is to check comes before it.
-    ...("code" in batch
-      ? [
-          element("p", [
-            "To approve, go back to Messages and reply ",
-            element("span", batch.code, "code"),
-            " to lata. To cancel, reply ",
-            element("span", "c", "code"),
-            ".",
-          ]),
-        ]
-      : actionsView([
-          approveAction(batch.approval, count, alsoAllows),
-          cancelAction(batch.approval),
-        ])),
+    ...actionsView([
+      approveAction(batch.approval, count, alsoAllows),
+      cancelAction(batch.approval),
+    ]),
     element("p", `From ${host}. Expires ${expiry}.`, "quiet"),
   ];
 }
@@ -460,11 +450,11 @@ const PROBLEMS = {
   ],
   update: [
     "This page can't open that link",
-    "The link comes from a different version of lata. Reload this page. If you host your own copy, update it.",
+    "The link comes from a different version of lata. Reload this page, and update lata on your Mac. If you host your own copy of this page, update that too.",
   ],
   bad_link: [
-    "Open the link from lata's text",
-    "This page shows texts that an agent wants to send, so that you can check them. It needs the whole link that lata texted you.",
+    "Nothing to show here",
+    "This page shows texts that an agent wants to send, so that you can check and approve them. To use it, pair your phone with lata, and open lata from your Home Screen.",
   ],
 };
 
@@ -494,10 +484,7 @@ function problemView(kind) {
   }
   if (kind === "warning" || kind === "cut_off") {
     const link = readLink(currentLink);
-    // Only a link from a text has a chat to reply in.
-    if ("kind" in link || link.format === "1") {
-      view.push(element("p", "To cancel it, reply c to lata."));
-    } else view.push(...actionsView([cancelAction(link)]));
+    if (!("kind" in link)) view.push(...actionsView([cancelAction(link)]));
   }
   return view;
 }

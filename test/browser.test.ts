@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Recipient } from "../docs/batch.js";
 import { type Hilo, hasChrome, launch } from "./browser.ts";
-import { CODE, content, HOST, person, seal } from "./helpers.ts";
+import { content, HOST, person, seal } from "./helpers.ts";
 
 /** A hilo that has these batches and no others. */
 const holding =
@@ -45,8 +45,7 @@ describe("in Chrome", { skip }, () => {
     const text = await page.text();
     assert.match(text, /100 of 100/);
     assert.ok(text.includes(HOST));
-    assert.equal(text.split(CODE).length, 2);
-    assert.ok(text.indexOf(CODE) > text.indexOf("one 99"));
+    assert.ok(text.indexOf("Approve 100 texts") > text.indexOf("one 99"));
     assert.match(text, /Expires .*2030/);
     assert.equal(page.lookups.length, 1);
     assert.deepEqual(page.problems, []);
@@ -69,7 +68,7 @@ describe("in Chrome", { skip }, () => {
         continue;
       }
       assert.ok(shown.indexOf(expected) > shown.indexOf(text));
-      assert.ok(shown.indexOf(CODE) > shown.indexOf(expected));
+      assert.ok(shown.indexOf("Approve 1 text") > shown.indexOf(expected));
     }
   });
 
@@ -89,7 +88,7 @@ describe("in Chrome", { skip }, () => {
 
   test("the policy blocks HTML and other sites, even if the page is wrong", async () => {
     const page = await chrome.open("", holding());
-    await page.heading("Open the link from lata's text");
+    await page.heading("Nothing to show here");
     await assert.rejects(
       page.evaluate("document.body.innerHTML = '<b>x</b>'"),
       /TrustedHTML/,
@@ -369,8 +368,9 @@ describe("in Chrome", { skip }, () => {
     }));
     await page.heading("Don't approve this");
     const text = await page.text();
-    assert.doesNotMatch(text, /swapped|hola|123456/);
-    assert.match(text, /reply c/);
+    assert.doesNotMatch(text, /swapped|hola/);
+    assert.match(text, /Cancel/);
+    assert.doesNotMatch(text, /Approve/);
     assert.equal(await page.evaluate("document.querySelector('ol')"), null);
   });
 
@@ -400,7 +400,7 @@ describe("in Chrome", { skip }, () => {
     for (const [link, heading] of [
       [hash, "Nothing to approve here"],
       ["#3/anything", "This page can't open that link"],
-      [hash.slice(0, -5), "Open the link from lata's text"],
+      [hash.slice(0, -5), "Nothing to show here"],
     ] as const) {
       const page = await chrome.open(link, holding());
       await page.heading(heading);
