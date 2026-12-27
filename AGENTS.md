@@ -10,6 +10,7 @@ A static page that shows the texts an agent wants to send through [lata](https:/
   - `batch.js`: reads the link, then gets, checks and decrypts the texts. No DOM.
   - `visible.js`: finds characters that can't be seen. No DOM.
   - `answer.js`: signs and sends the user's answer. `pair.js`: pairs a phone. No DOM.
+  - `progress.js`: asks lata how sending goes, only while the user is looking. Don't keep it: lata has the record. No DOM.
   - `notification.js` and `sw.js`: show lata's notifications.
   - `saved.js`: the little that the app keeps.
   - `page.js`: shows the result, and the steps for pairing.
@@ -24,7 +25,8 @@ A static page that shows the texts an agent wants to send through [lata](https:/
 5. **Never log or send** what the page opens, or any part of the link except the ID, which goes to hilo. **Store only** what `saved.js` does, and only in the installed app: the latest link, until it is answered or gone, the times of its notification and of the last test, and the paired hostname, also while it isn't confirmed. A page in a browser stores nothing.
 6. **Old links must keep working.** The format belongs to lata's `src/send/approval.ts`. A breaking change needs a new version number there, and the page must open both. Pairing and answers belong to lata's `src/phone/`, and `test/fixtures/` has examples from its real code.
 7. **Never offer to approve** a batch unless all of it is on the screen, and sign only the ID of that batch. Never replace what is shown unless the user just came back or tapped a notification.
-8. Tests use made-up names, numbers and texts.
+8. **How sending goes is a convenience, not a record.** The app shows it only while it is open. lata has the record, and the agent can ask for it. Only what lata signed may change the result on the screen, or let the app move on from it. Anything else only adds a note. "Sent" means that Messages sent it, not that it was delivered, and the app stops asking then.
+9. Tests use made-up names, numbers and texts.
 
 ## Stack and conventions
 

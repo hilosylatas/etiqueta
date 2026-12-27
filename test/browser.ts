@@ -48,6 +48,11 @@ export async function launch(options: { headless: boolean }) {
       `--user-data-dir=${profile}`,
       "--host-resolver-rules=MAP * ~NOTFOUND",
       "--disable-background-networking",
+      // Several pages are open at once, and Chrome slows down timers in those
+      // that are behind another.
+      "--disable-background-timer-throttling",
+      "--disable-backgrounding-occluded-windows",
+      "--disable-renderer-backgrounding",
       "--no-first-run",
       "--no-default-browser-check",
       "about:blank",

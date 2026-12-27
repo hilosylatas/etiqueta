@@ -5,6 +5,7 @@ import {
   randomBytes,
 } from "node:crypto";
 import type { Recipient, Text } from "../docs/batch.js";
+import type { Progress } from "../docs/progress.js";
 
 export const HOST = "mac.example.com";
 export const CODE = "123456";
@@ -29,18 +30,55 @@ export function pushContent(texts?: Text[], credential = CREDENTIAL) {
   return { ...rest, credential };
 }
 
+const hmac = (secret: Uint8Array, text: string) =>
+  createHmac("sha256", secret).update(text).digest();
+const prove = (key: string, text: string) =>
+  hmac(hmac(Buffer.from(key, "base64url"), "result"), text).toString(
+    "base64url",
+  );
+
 /** lata's answer about a batch, with its proof. */
 export function resultFor(
   { key }: { key: string },
   result: "approved" | "cancelled",
   count: number,
 ) {
-  const hmac = (secret: Uint8Array, text: string) =>
-    createHmac("sha256", secret).update(text).digest();
-  const resultKey = hmac(Buffer.from(key, "base64url"), "result");
-  const proof = hmac(resultKey, `${result} ${count}`).toString("base64url");
+  const proof = prove(key, `${result} ${count}`);
   return Buffer.from(JSON.stringify({ result, count, proof }));
 }
+
+/** lata's reply to the question how sending goes. */
+export function progressFor(
+  { key }: { key: string },
+  question: string,
+  changes: Partial<Progress>,
+) {
+  const { nonce, proof } = JSON.parse(question);
+  if (proof !== prove(key, `ask ${nonce}`)) throw new Error("Wrong proof");
+  const progress = {
+    sent: 0,
+    failed: 0,
+    unclear: 0,
+    waiting: 0,
+    is_paused: false,
+    ...changes,
+  };
+  const signed = ["progress", nonce, ...Object.values(progress)].join(" ");
+  const body = { result: "progress", progress, proof: prove(key, signed) };
+  return Buffer.from(JSON.stringify(body));
+}
+
+export const isQuestion = (sent: string) => sent.includes('"nonce"');
+
+/** What lata says to an approval, and then about the texts: all were sent. */
+export const sentBy = (
+  batch: { key: string },
+  answer: string,
+  count: number,
+) =>
+  isQuestion(answer)
+    ? progressFor(batch, answer, { sent: count })
+    : resultFor(batch, "approved", count);
 
 /** Does what lata's seal() does. A string is encrypted as it is. */
 export function seal(from: unknown, host = HOST, format = 1) {

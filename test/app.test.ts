@@ -11,9 +11,24 @@ import { answerBatch, makeCancel, sendAnswer } from "../docs/answer.js";
 import { openBatch } from "../docs/batch.js";
 import { readNotification } from "../docs/notification.js";
 import { readPairing, sendPairing } from "../docs/pair.js";
+import {
+  askProgress,
+  finalText,
+  type Progress,
+  progressText,
+} from "../docs/progress.js";
 import { type Hilo, hasChrome, launch, PAGE } from "./browser.ts";
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
-import { HOST, person, pushContent, resultFor, seal } from "./helpers.ts";
+import {
+  HOST,
+  isQuestion,
+  person,
+  progressFor,
+  pushContent,
+  resultFor,
+  seal,
+  sentBy,
+} from "./helpers.ts";
 
 /** Does what lata does with a pairing, to check what the page sent. */
 function openPairing(secret: string, answer: string) {
@@ -163,6 +178,128 @@ test("believes a result only with lata's own proof", async (t) => {
   assert.deepEqual(await send(cancelled, "approved"), { kind: "unknown" });
 });
 
+test("believes only a fresh reply about how sending goes", async () => {
+  const batch = seal(pushContent(), HOST, 2);
+  const questions: string[] = [];
+  const ask = (respond: (question: string) => Response) =>
+    askProgress(batch, {
+      fetch: async (_, init) => {
+        questions.push(String(init?.body));
+        return respond(String(init?.body));
+      },
+    });
+  const reply = (question: string, changes = {}, from = batch) =>
+    new Response(
+      progressFor(from, question, { sent: 1, waiting: 1, ...changes }),
+    );
+  assert.deepEqual(await ask((question) => reply(question)), {
+    sent: 1,
+    failed: 0,
+    unclear: 0,
+    waiting: 1,
+    is_paused: false,
+  });
+  const [earlier = ""] = questions;
+  const faked = async (question: string) => {
+    const body = await reply(question).json();
+    return Response.json({ ...body, progress: { ...body.progress, sent: 2 } });
+  };
+  const changed = await faked(earlier);
+  // In the signed text, these look the same as numbers.
+  const asText = async (question: string) => {
+    const body = await reply(question).json();
+    const entries = Object.entries(body.progress).map(([name, value]) => [
+      name,
+      String(value),
+    ]);
+    return { ...body, progress: Object.fromEntries(entries) };
+  };
+  const textual = await askProgress(batch, {
+    fetch: async (_, init) => Response.json(await asText(String(init?.body))),
+  });
+  assert.equal(textual, "no_reply");
+  for (const respond of [
+    () => reply(earlier),
+    () => changed.clone(),
+    () => Response.json({ result: "progress" }),
+    () => Response.json({ result: "approved", count: 2 }),
+    () => new Response("", { status: 503 }),
+    () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ]) {
+    assert.equal(await ask(respond), "no_reply");
+  }
+  assert.equal(await ask(() => Response.json({ result: "gone" })), "gone");
+  // An older hilo has no such address, and an older lata no such question.
+  for (const status of [404, 501]) {
+    const answer = await ask(() => new Response("", { status }));
+    assert.equal(answer, "unsupported");
+  }
+  assert.equal(new Set(questions).size, questions.length);
+});
+
+test("says plainly how sending went", () => {
+  const progress = (changes: Partial<Progress>) => ({
+    sent: 0,
+    failed: 0,
+    unclear: 0,
+    waiting: 0,
+    is_paused: false,
+    ...changes,
+  });
+  assert.equal(
+    progressText(progress({ sent: 1, waiting: 1 })),
+    "Sending. 1 of 2 sent.",
+  );
+  assert.equal(
+    progressText(progress({ failed: 1, waiting: 2, is_paused: true })),
+    "Paused. 0 of 3 sent. 1 didn't go out. Check your Mac.",
+  );
+  for (const [changes, title, text] of [
+    [{ sent: 1 }, "Sent", "The text was sent from your Mac."],
+    [{ sent: 2 }, "Sent", "Both texts were sent from your Mac."],
+    [{ sent: 3 }, "Sent", "All 3 texts were sent from your Mac."],
+    [
+      { sent: 1, failed: 1 },
+      "Not everything was sent",
+      "1 of 2 sent. 1 didn't go out.",
+    ],
+    [{ failed: 2 }, "Not sent", "0 of 2 sent. 2 didn't go out."],
+  ] as const) {
+    assert.deepEqual(finalText(progress(changes)), { title, text });
+  }
+  const { title, text } = finalText(progress({ unclear: 1 }));
+  // "Not sent" could have the user send it twice.
+  assert.equal(title, "Check your Mac");
+  assert.match(text, /can't tell .* check there before sending again/);
+});
+
+test("stops reading an endless reply", async () => {
+  const batch = seal(pushContent(), HOST, 2);
+  let sent = 0;
+  let cancelled = 0;
+  const endless = async () =>
+    new Response(
+      new ReadableStream({
+        pull(controller) {
+          sent += 1;
+          // Fails the test, and not the computer that runs it.
+          if (sent > 1000) controller.close();
+          else controller.enqueue(new Uint8Array(1024).fill(0x20));
+        },
+        cancel() {
+          cancelled += 1;
+        },
+      }),
+    );
+  assert.equal(await askProgress(batch, { fetch: endless }), "no_reply");
+  const expected = { result: "approved" as const, key: new Uint8Array(32) };
+  const outcome = await sendAnswer(batch, {}, expected, { fetch: endless });
+  assert.deepEqual(outcome, { kind: "unknown" });
+  assert.equal(cancelled, 2);
+});
+
 test("tells apart what became of an answer", async () => {
   const expected = { result: "approved" as const, key: new Uint8Array(32) };
   const send = (respond: () => Response) =>
@@ -185,6 +322,11 @@ test("tells apart what became of an answer", async () => {
 
 /** Makes the page think that it was opened from the Home Screen. */
 const APP = `
+  {
+    // The app asks every 4 seconds, which is long for a test.
+    const wait = window.setTimeout;
+    window.setTimeout = (act, ms, ...rest) => wait(act, ms === 4000 ? 40 : ms, ...rest);
+  }
   Object.defineProperty(navigator, "standalone", { value: true });
   window.fake = { permission: "granted", subscription: null, clipboard: "" };
   Object.defineProperty(navigator, "clipboard", { value: {
@@ -313,7 +455,7 @@ describe("the app, in Chrome", { skip }, () => {
     answerWith((_, answer) => {
       if (answer === undefined) return { status: 200, body: batch.sealed };
       answers.push(answer);
-      return { status: 200, body: resultFor(batch, "approved", 2) };
+      return { status: 200, body: sentBy(batch, answer, 2) };
     });
     // A notification arrived while the app was in the background.
     await saveLink(page, batch.hash);
@@ -324,9 +466,10 @@ describe("the app, in Chrome", { skip }, () => {
     assert.doesNotMatch(text, /Messages|reply/);
 
     await tap(page, "Approve 2 texts");
-    await page.heading("Approved");
-    assert.equal(answers.length, 1);
-    const sent = JSON.parse(answers[0] ?? "");
+    await page.heading("Sent");
+    const approvals = answers.filter((each) => each.includes('"approve"'));
+    assert.equal(approvals.length, 1);
+    const sent = JSON.parse(approvals[0] ?? "");
     assert.equal(sent.action, "approve");
     assert.equal(sent.credential, credential.id);
     const clientData = Buffer.from(sent.client_data, "base64url");
@@ -397,7 +540,7 @@ describe("the app, in Chrome", { skip }, () => {
     const status = "document.querySelector('.status').textContent";
     const isIdle = "!document.querySelector('.actions button').disabled";
     for (const expected of [
-      "nothing changed",
+      "didn't go through",
       "may have gone through",
       // The second answer may still have arrived.
       "may have gone through",
@@ -494,7 +637,7 @@ describe("the app, in Chrome", { skip }, () => {
     ) as [ReturnType<typeof seal>, ReturnType<typeof seal>];
     answerWith((url, answer) => {
       if (answer !== undefined) {
-        return { status: 200, body: resultFor(first, "approved", 1) };
+        return { status: 200, body: sentBy(first, answer, 1) };
       }
       const found = [first, second].find(({ id }) => url.endsWith(id));
       return { status: 200, body: found?.sealed ?? Buffer.alloc(0) };
@@ -513,12 +656,513 @@ describe("the app, in Chrome", { skip }, () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 100));
     await page.evaluate("release()");
-    await page.heading("Approved");
+    await page.heading("Sent");
     await comeBack(page);
     await page.until("document.querySelectorAll('.newer').length === 1");
-    assert.match(await page.text(), /^Approved/);
+    assert.match(await page.text(), /^Sent/);
     await tap(page, "Show the newer request");
     await page.until("document.body.innerText.includes('second')");
+  });
+
+  /** Makes the page wait for the reply to an answer that has arrived. */
+  const HOLD_REPLY = `{
+    const send = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      const reply = await send(...args);
+      if (args[1]?.method !== "POST") return reply;
+      await new Promise((resolve) => { window.release = resolve; });
+      window.release = null;
+      return reply;
+    };
+  }`;
+
+  /** Makes the next question wait before it goes out. */
+  const HOLD_QUESTION = `{
+    const send = window.fetch.bind(window);
+    window.fetch = async (...args) => {
+      await new Promise((resolve) => { window.release = resolve; });
+      return send(...args);
+    };
+  }`;
+  /** Makes the storage answer only when the test says so. */
+  const SLOW_STORAGE = `{
+    const { open } = IDBFactory.prototype;
+    window.late = [];
+    window.answerLate = () => {
+      IDBFactory.prototype.open = open;
+      for (const answer of late) answer();
+    };
+    IDBFactory.prototype.open = function (...args) {
+      const request = open.apply(this, args);
+      const slow = { get result() { return request.result; } };
+      request.onsuccess = () => late.push(() => slow.onsuccess());
+      return slow;
+    };
+  }`;
+
+  /** The app with a batch to approve, whose progress the test controls. */
+  async function waitingApp(count = 2) {
+    const { page, credential, answerWith } = await pairedApp();
+    const texts = Array.from({ length: count }, () => ({
+      to: person(),
+      text: "hola",
+    }));
+    const batch = seal(pushContent(texts, credential.id), HOST, 2);
+    let progress: Partial<Progress> | number | "gone" = { waiting: count };
+    let approval = 200;
+    let isWaiting = true;
+    let asked = 0;
+    answerWith((_, answer) => {
+      if (answer === undefined) {
+        return isWaiting
+          ? { status: 200, body: batch.sealed }
+          : { status: 404 };
+      }
+      if (!isQuestion(answer)) {
+        const result = answer.includes('"cancel"') ? "cancelled" : "approved";
+        return { status: approval, body: resultFor(batch, result, count) };
+      }
+      asked += 1;
+      if (typeof progress === "number") return { status: progress };
+      const body =
+        progress === "gone"
+          ? Buffer.from('{"result":"gone"}')
+          : progressFor(batch, answer, progress);
+      return { status: 200, body };
+    });
+    await saveLink(page, batch.hash);
+    await comeBack(page);
+    await page.heading(`${count} texts to approve`);
+    return {
+      page,
+      approve: () => tap(page, `Approve ${count} texts`),
+      asked: () => asked,
+      /** Waits for this many more questions. */
+      askedAgain: async (count: number) => {
+        const enough = asked + count;
+        const deadline = Date.now() + 10_000;
+        while (asked < enough) {
+          if (Date.now() > deadline) throw new Error("It stopped asking.");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      },
+      setProgress: (next: typeof progress) => {
+        progress = next;
+      },
+      setApproval: (next: number) => {
+        approval = next;
+      },
+      stopWaiting: () => {
+        isWaiting = false;
+      },
+      says: (text: string) =>
+        page.until(
+          `[...document.querySelectorAll(".status")].some((each) => each.textContent.includes(${JSON.stringify(text)}))`,
+        ),
+      setHidden: (value: boolean) =>
+        page.evaluate(`{
+          Object.defineProperty(document, "hidden", { value: ${value}, configurable: true });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }`),
+    };
+  }
+  const pause = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  test("shows how sending goes until all is sent, and keeps nothing", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    const stored = () =>
+      page.evaluate(
+        "new Promise((resolve) => { const opening = indexedDB.open('etiqueta', 1); opening.onsuccess = () => { const db = opening.result; const keys = db.transaction('saved').objectStore('saved').getAllKeys(); keys.onsuccess = () => { db.close(); resolve(keys.result); }; }; })",
+      );
+    const before = await stored();
+    await app.approve();
+    await app.says("Sending. 0 of 2 sent.");
+    assert.match(await page.text(), /^Approved/);
+    app.setProgress({ sent: 1, waiting: 1 });
+    await app.says("Sending. 1 of 2 sent.");
+    app.setProgress({ sent: 2 });
+    await page.heading("Sent");
+    assert.match(await page.text(), /Both texts were sent from your Mac/);
+    assert.deepEqual(await stored(), before);
+    const asked = app.asked();
+    await pause();
+    assert.equal(app.asked(), asked);
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("stops following once the app is closed", async () => {
+    const app = await waitingApp();
+    await app.approve();
+    await app.says("0 of 2");
+    await app.page.evaluate("void location.reload()");
+    await app.page.heading("Notifications are off");
+    const asked = app.asked();
+    await pause();
+    assert.equal(app.asked(), asked);
+  });
+
+  test("goes on while the user is somewhere else only once they are back", async () => {
+    const app = await waitingApp();
+    await app.approve();
+    await app.says("0 of 2");
+    await app.setHidden(true);
+    await pause(100);
+    const asked = app.asked();
+    app.setProgress({ sent: 1, waiting: 1 });
+    await pause();
+    assert.equal(app.asked(), asked);
+    await app.setHidden(false);
+    await app.says("1 of 2");
+  });
+
+  test("a failure stays on the screen, and a success moves on", async () => {
+    for (const [progress, heading, next] of [
+      [{ sent: 2 }, "Sent", "Notifications are off"],
+      [
+        { sent: 1, failed: 1 },
+        "Not everything was sent",
+        "Not everything was sent",
+      ],
+      [{ sent: 1, unclear: 1 }, "Check your Mac", "Check your Mac"],
+    ] as const) {
+      const app = await waitingApp();
+      app.setProgress(progress);
+      await app.approve();
+      await app.page.heading(heading);
+      await app.setHidden(true);
+      await app.setHidden(false);
+      await pause();
+      await app.page.heading(next);
+      if (next === heading) {
+        await tap(app.page, "Done");
+        await app.page.heading("Notifications are off");
+      }
+    }
+  });
+
+  test("keeps trying if replies are lost, or hilo restarts", async () => {
+    const app = await waitingApp();
+    await app.approve();
+    await app.says("0 of 2");
+    for (const status of [503, 404]) {
+      app.setProgress(status);
+      await app.says("isn't answering now");
+      app.setProgress({ sent: 1, waiting: 1 });
+      await app.says("1 of 2 sent.");
+    }
+    app.setProgress({ sent: 1, waiting: 1, is_paused: true });
+    await app.page.heading("Paused");
+    app.setProgress("gone");
+    await app.says("nothing more to say");
+    await tap(app.page, "Done");
+    await app.page.heading("Notifications are off");
+  });
+
+  for (const status of [404, 501]) {
+    test(`an older ${status === 404 ? "hilo" : "lata"} doesn't look offline`, async () => {
+      const app = await waitingApp();
+      app.setProgress(status);
+      await app.approve();
+      await app.says("update hilo and lata");
+      assert.match(await app.page.text(), /^Approved/);
+      // The app isn't stuck there.
+      await tap(app.page, "Done");
+      await app.page.heading("Notifications are off");
+    });
+  }
+
+  test("hints at lata only if nothing happens for long", async () => {
+    const app = await waitingApp();
+    /** Time passes, with a reply every 10 seconds. */
+    const later = async (seconds: number) => {
+      for (let passed = 0; passed < seconds; passed += 10) {
+        await jump(10);
+        await app.askedAgain(2);
+      }
+    };
+    const jump = (seconds: number) =>
+      app.page.evaluate(
+        `{ const now = performance.now.bind(performance); performance.now = () => now() + ${seconds * 1000}; }`,
+      );
+    const hint = /check that lata is running/;
+    await app.approve();
+    await app.says("0 of 2");
+    // lata may still be finding out about the first text.
+    await later(130);
+    assert.doesNotMatch(await app.page.text(), hint);
+    // Time that the user spent somewhere else doesn't count.
+    await app.setHidden(true);
+    await pause();
+    await jump(1000);
+    await app.setHidden(false);
+    await later(20);
+    assert.doesNotMatch(await app.page.text(), hint);
+    // Nor does an outage, or time that iOS stopped the app.
+    app.setProgress(503);
+    await app.says("isn't answering now");
+    await jump(1000);
+    app.setProgress({ waiting: 2 });
+    await app.says("0 of 2");
+    await jump(1000);
+    await later(20);
+    assert.doesNotMatch(await app.page.text(), hint);
+    await later(200);
+    await app.says("check that lata is running");
+  });
+
+  test("a lost approval never sounds safe after the app was closed", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    app.setApproval(504);
+    await app.approve();
+    await app.says("may have gone through");
+    await page.evaluate("window.isOld = true, void location.reload()");
+    await page.until("!window.isOld");
+    // The approval may still arrive.
+    await page.heading("2 texts to approve");
+    app.setApproval(503);
+    await app.approve();
+    await app.says("this didn't go through");
+    assert.doesNotMatch(await page.text(), /nothing changed|Nothing goes out/);
+    app.stopWaiting();
+    await page.evaluate("void location.reload()");
+    await page.heading("Nothing to approve here");
+    assert.match(await page.text(), /before anything is sent again/);
+  });
+
+  test("a newer request doesn't replace a page that is sending an answer", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    app.setApproval(504);
+    await page.evaluate(HOLD_REPLY);
+    await app.approve();
+    await page.until("window.release");
+    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    await comeBack(page);
+    await pause(100);
+    await page.evaluate("release()");
+    await page.until("document.querySelector('.newer')");
+    // Answers again, now that the button is there.
+    await app.approve();
+    await page.until("window.release");
+    await tap(page, "Show the newer request");
+    await page.until(
+      "document.querySelector('.newer .status').textContent.includes('Wait until you know')",
+    );
+    await page.evaluate("release()");
+    await app.says("may have gone through");
+  });
+
+  test("a newer request doesn't hide what failed", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    await app.approve();
+    await app.says("0 of 2");
+    await app.setHidden(true);
+    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    app.setProgress({ sent: 1, failed: 1 });
+    await app.setHidden(false);
+    await page.heading("Not everything was sent");
+    await page.until("document.querySelector('.newer')");
+    await app.setHidden(true);
+    await app.setHidden(false);
+    await pause();
+    await page.heading("Not everything was sent");
+    // hilo above has the same texts for every link, so they don't match it.
+    await tap(page, "Show the newer request");
+    await page.heading("Don't approve this");
+  });
+
+  test("an outage that looked like an older hilo can end", async () => {
+    const app = await waitingApp();
+    app.setProgress(404);
+    await app.approve();
+    await app.says("update hilo and lata");
+    app.setProgress(503);
+    await app.says("isn't answering now");
+    await app.setHidden(true);
+    await app.setHidden(false);
+    await pause();
+    assert.match(await app.page.text(), /isn't answering now/);
+    app.setProgress({ sent: 1, waiting: 1 });
+    await app.says("1 of 2 sent.");
+  });
+
+  test("only lata's word replaces what lata said", async () => {
+    const app = await waitingApp(3);
+    const { page } = app;
+    for (const [known, heading, text] of [
+      [
+        { sent: 1, failed: 1, waiting: 1 },
+        "Approved",
+        "1 of 3 sent. 1 didn't go out.",
+      ],
+      [
+        { sent: 1, failed: 1, unclear: 1 },
+        "Check your Mac",
+        "check there before sending again",
+      ],
+    ] as const) {
+      app.setProgress(known);
+      if (heading === "Approved") await app.approve();
+      await app.says(text);
+      for (const [reply, note] of [
+        ["gone", "nothing more to say"],
+        [503, "may be out of date"],
+        [404, "may be out of date"],
+      ] as const) {
+        app.setProgress(reply);
+        await app.says(note);
+        await app.setHidden(true);
+        await app.setHidden(false);
+        await app.askedAgain(2);
+        await app.says(text);
+        await page.heading(heading);
+        // The note goes away once lata answers.
+        app.setProgress(known);
+        await page.until(
+          `!document.body.innerText.includes(${JSON.stringify(note)})`,
+        );
+      }
+    }
+    // lata itself can correct it.
+    app.setProgress({ sent: 3 });
+    await page.heading("Sent");
+  });
+
+  test("asks at once when the user comes back", async () => {
+    const app = await waitingApp();
+    // So long that only coming back can lead to another question.
+    await app.page.evaluate(
+      "{ const wait = window.setTimeout; window.setTimeout = (act, ms, ...rest) => wait(act, ms === 4000 ? 60_000 : ms, ...rest); }",
+    );
+    await app.approve();
+    await app.says("0 of 2");
+    await app.setHidden(true);
+    app.setProgress({ sent: 1, waiting: 1 });
+    await app.setHidden(false);
+    await app.says("1 of 2 sent.");
+    app.setProgress({ sent: 2 });
+    await app.setHidden(true);
+    await app.setHidden(false);
+    await app.page.heading("Sent");
+  });
+
+  test("a correction that came while the user was away isn't skipped", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    app.setProgress({ sent: 1, unclear: 1 });
+    await app.approve();
+    await page.heading("Check your Mac");
+    // The next question is on its way when the user leaves.
+    await page.evaluate(HOLD_QUESTION);
+    await page.until("window.release");
+    await app.setHidden(true);
+    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    app.setProgress({ sent: 2 });
+    await page.evaluate("release()");
+    await page.heading("Sent");
+    await app.setHidden(false);
+    await page.until("document.querySelector('.newer')");
+    assert.match(await page.text(), /^Sent/);
+  });
+
+  test("a result that arrives as the user comes back isn't skipped", async () => {
+    for (const [label, heading] of [
+      ["Approve 2 texts", "Approved"],
+      ["Cancel", "Cancelled"],
+    ] as const) {
+      const { page } = await waitingApp();
+      await page.evaluate(HOLD_REPLY);
+      await tap(page, label);
+      await page.until("window.release");
+      await saveLink(page, seal(pushContent(), HOST, 2).hash);
+      await page.evaluate(SLOW_STORAGE);
+      await comeBack(page);
+      await page.until("late.length > 0");
+      await page.evaluate("release()");
+      await page.heading(heading);
+      await page.evaluate("answerLate()");
+      await page.until("document.querySelector('.newer')");
+      await page.heading(heading);
+    }
+
+    // The same for the last reply about sending.
+    const app = await waitingApp();
+    const { page } = app;
+    await app.approve();
+    await app.says("0 of 2");
+    await page.evaluate(HOLD_QUESTION);
+    await page.until("window.release");
+    await app.setHidden(true);
+    await saveLink(page, seal(pushContent(), HOST, 2).hash);
+    app.setProgress({ sent: 2 });
+    await page.evaluate(SLOW_STORAGE);
+    await app.setHidden(false);
+    await page.until("late.length > 0");
+    await page.evaluate("release()");
+    await page.heading("Sent");
+    await page.evaluate("answerLate()");
+    await page.until("document.querySelector('.newer')");
+    await page.heading("Sent");
+  });
+
+  test("a newer request takes the place of a result that was seen", async () => {
+    const app = await waitingApp();
+    app.setProgress({ sent: 2 });
+    await app.approve();
+    await app.page.heading("Sent");
+    await app.setHidden(true);
+    await saveLink(app.page, seal(pushContent(), HOST, 2).hash);
+    await app.setHidden(false);
+    // hilo above has the same texts for every link, so they don't match it.
+    await app.page.heading("Don't approve this");
+  });
+
+  test("the user can always leave, whatever the Mac says", async () => {
+    for (const progress of [
+      // Such as when lata answers, but nothing is sending.
+      { waiting: 2 },
+      { waiting: 2, is_paused: true },
+      { sent: 1, failed: 1 },
+      { sent: 2 },
+      "gone",
+      404,
+      503,
+    ] as const) {
+      const app = await waitingApp();
+      app.setProgress(progress);
+      await app.approve();
+      await app.askedAgain(1);
+      await tap(app.page, "Done");
+      await app.page.heading("Notifications are off");
+    }
+  });
+
+  test("a page in a browser shows progress, and stores nothing", async () => {
+    const batch = seal(pushContent(), HOST, 2);
+    const page = await chrome.open(
+      batch.hash,
+      (_, answer) => ({
+        status: 200,
+        body: answer ? sentBy(batch, answer, 1) : batch.sealed,
+      }),
+      {
+        // Signs with nothing, because hilo above doesn't check.
+        before: `{
+          const bytes = new ArrayBuffer(8);
+          navigator.credentials.get = async () => ({ rawId: bytes, response: {
+            clientDataJSON: bytes, authenticatorData: bytes, signature: bytes,
+          } });
+        }`,
+      },
+    );
+    await page.heading("1 text to approve");
+    await tap(page, "Approve 1 text");
+    await page.heading("Sent");
+    const stored = "indexedDB.databases().then((all) => all.length)";
+    assert.equal(await page.evaluate(stored), 0);
   });
 
   test("says that notifications work once the test arrives", async () => {
@@ -543,7 +1187,7 @@ describe("the app, in Chrome", { skip }, () => {
     const batch = seal(pushContent(undefined, credential.id), HOST, 2);
     answerWith((_, answer) => ({
       status: 200,
-      body: answer ? resultFor(batch, "approved", 1) : batch.sealed,
+      body: answer ? sentBy(batch, answer, 1) : batch.sealed,
     }));
     await saveLink(page, batch.hash);
     await comeBack(page);
@@ -557,9 +1201,9 @@ describe("the app, in Chrome", { skip }, () => {
     await arrive();
     assert.match(await page.text(), /^1 text to approve/);
     await tap(page, "Approve 1 text");
-    await page.heading("Approved");
+    await page.heading("Sent");
     await arrive();
-    assert.match(await page.text(), /^Approved/);
+    assert.match(await page.text(), /^Sent/);
   });
 
   test("moves on from a result once the user has seen it", async () => {
@@ -592,7 +1236,7 @@ describe("the app, in Chrome", { skip }, () => {
     const batch = seal(pushContent(undefined, credential.id), HOST, 2);
     answerWith((_, answer) => ({
       status: 200,
-      body: answer ? resultFor(batch, "approved", 1) : batch.sealed,
+      body: answer ? sentBy(batch, answer, 1) : batch.sealed,
     }));
     await saveLink(away, batch.hash);
     await comeBack(away);
@@ -606,7 +1250,8 @@ describe("the app, in Chrome", { skip }, () => {
     await setHidden(away, false);
     await tapNotification(away);
     await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.match(await away.text(), /^Approved/);
+    assert.match(await away.text(), /^(Approved|Sent)/);
+    await away.heading("Sent");
     // Now they have seen it.
     await setHidden(away, true);
     await setHidden(away, false);
@@ -618,7 +1263,7 @@ describe("the app, in Chrome", { skip }, () => {
     const batch = seal(pushContent(undefined, credential.id), HOST, 2);
     answerWith((_, answer) => ({
       status: 200,
-      body: answer ? resultFor(batch, "approved", 1) : batch.sealed,
+      body: answer ? sentBy(batch, answer, 1) : batch.sealed,
     }));
     await saveLink(page, batch.hash);
     await comeBack(page);
@@ -634,7 +1279,7 @@ describe("the app, in Chrome", { skip }, () => {
     await setHidden(false);
     await comeBack(page);
     await page.until("document.querySelector('.newer')");
-    assert.match(await page.text(), /^Approved/);
+    assert.match(await page.text(), /^(Approved|Sent)/);
   });
 
   /** Goes as far as the last step of pairing, with these answers from hilo. */

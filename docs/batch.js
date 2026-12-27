@@ -1,4 +1,4 @@
-import { decode, encode } from "./bytes.js";
+import { decode, encode, readBytes, TooLong } from "./bytes.js";
 
 // Gets the texts that are waiting from the user's hilo, and opens them. hilo
 // isn't trusted: the link from lata says what the encrypted batch must hash to,
@@ -74,43 +74,15 @@ export async function openBatch(hash, options = {}) {
     // Only this means that it is gone. The rest can pass.
     if (response.status === 404) return { kind: "gone" };
     if (response.status !== 200) return { kind: "try_again" };
-    sealed = await readBytes(response);
+    sealed = await readBytes(response, MAX_BYTES);
   } catch (error) {
-    return { kind: error instanceof Mismatch ? "warning" : "try_again" };
+    return { kind: error instanceof TooLong ? "warning" : "try_again" };
   }
   try {
     return { kind: "batch", host: link.host, ...(await unseal(sealed, link)) };
   } catch {
     return { kind: "warning" };
   }
-}
-
-/**
- * @param {Response} response
- * @returns {Promise<Uint8Array<ArrayBuffer>>}
- */
-async function readBytes(response) {
-  const reader = response.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const chunks = [];
-  let length = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    length += value.length;
-    if (length > MAX_BYTES) {
-      reader.cancel().catch(() => {});
-      throw new Mismatch();
-    }
-    chunks.push(value);
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return bytes;
 }
 
 /**

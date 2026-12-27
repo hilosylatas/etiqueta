@@ -1,6 +1,7 @@
 import { answerBatch, makeCancel, signApproval } from "./answer.js";
 import { openBatch, readLink } from "./batch.js";
 import { createPasskey, readPairing, sendPairing, subscribe } from "./pair.js";
+import { askProgress, finalText, progressText } from "./progress.js";
 import {
   confirmHost,
   forgetLink,
@@ -140,34 +141,169 @@ const countTexts = (count) => (count === 1 ? "1 text" : `${count} texts`);
 /** Whether an earlier answer about what is shown may have reached lata. */
 let mayHaveArrived = false;
 
-/** @param {Outcome} outcome @param {string} title @param {string} text */
-function showOutcome(outcome, title, text) {
+/** @param {Outcome} outcome @param {() => void} showDone */
+function showOutcome(outcome, showDone) {
   if (outcome.kind === "unknown") mayHaveArrived = true;
   if (outcome.kind === "unknown" || outcome.kind === "try_again") {
     return mayHaveArrived
       ? "Your answer may have gone through, but no reply came back. Tap again to find out, or check on your Mac. Don't have your agent send this again until you know."
-      : "Your Mac is busy or not connected, so nothing changed. Try again in a minute.";
+      : "Your Mac is busy or not connected, so this didn't go through. Try again in a minute.";
   }
   if (outcome.kind === "refused") {
     return "Your Mac refused this. If you paired another phone since, use that one, or approve on your Mac.";
   }
-  forgetLink(currentLink).catch(() => {});
-  if (outcome.kind === "gone") {
-    show("gone", problemView(mayHaveArrived ? "answered" : "gone"));
-  } else show("done", [element("h1", title), element("p", text)]);
+  // Even forgetting would create the storage, in a browser.
+  if (isInstalled) forgetLink(currentLink).catch(() => {});
+  if (outcome.kind === "done") return showDone();
+  show("gone", problemView(mayHaveArrived ? "answered" : "gone"));
 }
+
+/** How often to ask. lata allows twice as many. */
+const PROGRESS_MS = 4000;
+/** lata can take 2 minutes to find out about one text, and then waits a bit. */
+const STUCK_MS = 180_000;
+/** Longer than this between two replies, and some were lost or never asked for. */
+const MAX_GAP_MS = 40_000;
+/** Said only after a few, because one lost reply means nothing. */
+const MAX_LOST = 3;
+
+/**
+ * Shows how sending goes, for as long as this is on the screen. Nothing is
+ * kept, because lata has the record.
+ *
+ * What lata signed is replaced only by something newer that it signed. Anything
+ * else, which hilo could make up, only adds a note below that.
+ *
+ * @param {Approval} approval
+ * @param {number} count
+ */
+async function showProgress(approval, count) {
+  const heading = element("h1", "");
+  const facts = statusLine();
+  const note = statusLine();
+  // Set only when it changes, or a screen reader would repeat it.
+  const say = (
+    /** @type {HTMLElement} */ where,
+    /** @type {string} */ text,
+  ) => {
+    if (where.textContent !== text) where.textContent = text;
+  };
+  say(heading, "Approved");
+  say(facts, `Your Mac is sending ${countTexts(count)}, one at a time.`);
+  // Always, because the app can't know whether this will ever change. In a
+  // browser, the user can close the page.
+  const done = isInstalled ? [doneView()] : [];
+  show("progress", [heading, facts, note, ...done]);
+  const { signal } = shown;
+  let heardAt = performance.now();
+  let changedAt = heardAt;
+  /** @type {number | null} */
+  let waiting = null;
+  let lost = 0;
+  while (!signal.aborted) {
+    const reply = document.hidden ? null : await askProgress(approval);
+    if (signal.aborted) return;
+    if (typeof reply === "string") {
+      lost += 1;
+      if (lost >= MAX_LOST) {
+        const isOld = reply === "unsupported" && waiting === null;
+        say(note, isOld ? NOTES.old : NOTES[reply]);
+      }
+    } else if (reply) {
+      const now = performance.now();
+      // Nothing is known about the time when nobody asked or answered.
+      const isGap = now - heardAt > MAX_GAP_MS;
+      if (reply.is_paused || reply.waiting !== waiting || isGap) {
+        changedAt = now;
+      }
+      heardAt = now;
+      lost = 0;
+      const { title, text } =
+        reply.waiting === 0
+          ? finalText(reply)
+          : {
+              title: reply.is_paused ? "Paused" : "Approved",
+              text: progressText(reply),
+            };
+      const isStuck = reply.waiting > 0 && now - changedAt > STUCK_MS;
+      if (facts.textContent !== text) isUnread = true;
+      say(heading, title);
+      say(facts, text);
+      say(note, isStuck ? NOTES.stuck : "");
+      waiting = reply.waiting;
+      if (reply.sent === count) {
+        // Only this moves on by itself, once the user has seen it. Otherwise
+        // this keeps asking, because lata may correct a result.
+        main.className = "done";
+        return;
+      }
+    }
+    await untilNextQuestion();
+  }
+}
+
+const OUT_OF_DATE =
+  "Your Mac isn't answering now, so this may be out of date. This keeps trying.";
+const NOTES = {
+  no_reply: OUT_OF_DATE,
+  // Something else may have answered while hilo restarts. If lata never said
+  // anything, hilo or lata may really be older.
+  unsupported: OUT_OF_DATE,
+  old: "Your Mac can't tell this phone how sending goes. If that doesn't change, update hilo and lata.",
+  gone: "Your Mac has nothing more to say about these texts. To find out how it went, check there or ask your agent.",
+  stuck:
+    "Nothing has changed for a few minutes. Your Mac may be sending other texts first. If not, check that lata is running there.",
+};
+
+/** Only closes the screen. Sending goes on. */
+function doneView() {
+  const action = {
+    label: "Done",
+    className: "secondary",
+    act: async () => reload(),
+  };
+  return element("div", actionsView([action]), "finish");
+}
+
+/** Waits a moment, or until the user comes back. */
+const untilNextQuestion = () =>
+  new Promise((resolve) => {
+    const stop = new AbortController();
+    const go = () => {
+      stop.abort();
+      clearTimeout(timer);
+      resolve(null);
+    };
+    const timer = setTimeout(go, PROGRESS_MS);
+    const back = () => {
+      if (!document.hidden) go();
+    };
+    document.addEventListener("visibilitychange", back, {
+      signal: stop.signal,
+    });
+  });
 
 /** Whether an answer is being signed or sent. */
 let isAnswering = false;
 /** A newer batch came, but the user hasn't seen what became of this one. */
 let hasNewer = false;
-/** Whether the last result came while the user was somewhere else. */
-let isUnseen = false;
+/**
+ * Whether the page has said something new since the user last left, such as what
+ * became of an answer. Nothing may take its place until they have seen it.
+ */
+let isUnread = false;
 
 /** Leaves the result on the screen until the user has seen it. */
 function offerNewer() {
   if (main.querySelector(".newer")) return;
-  const action = { label: "Show the newer request", act: async () => reload() };
+  const action = {
+    label: "Show the newer request",
+    // Otherwise the user could miss that their answer may have gone through.
+    act: async () =>
+      isAnswering
+        ? "Wait until you know what became of your answer."
+        : reload(),
+  };
   main.append(element("div", actionsView([action]), "newer"));
 }
 
@@ -183,7 +319,7 @@ async function answering(act) {
     return await act();
   } finally {
     isAnswering = false;
-    isUnseen = document.hidden;
+    isUnread = true;
     if (hasNewer) offerNewer();
     // Paused while it was sent. The user may need the texts again.
     observer.observe(main);
@@ -203,10 +339,11 @@ const cancelAction = (link) => ({
         () => observer.disconnect(),
       );
       const count = outcome.kind === "done" ? outcome.count : 0;
-      return showOutcome(
-        outcome,
-        "Cancelled",
-        `${countTexts(count)} won't be sent.`,
+      return showOutcome(outcome, () =>
+        show("done", [
+          element("h1", "Cancelled"),
+          element("p", `${countTexts(count)} won't be sent.`),
+        ]),
       );
     }),
 });
@@ -225,11 +362,9 @@ const approveAction = (approval, count) => ({
         // From here on, only the result matters.
         observer.disconnect();
       });
-      return showOutcome(
-        outcome,
-        "Approved",
-        `Your Mac is sending ${countTexts(count)}, one at a time.`,
-      );
+      return showOutcome(outcome, () => {
+        showProgress(approval, count).catch(() => {});
+      });
     }),
 });
 
@@ -255,7 +390,7 @@ function batchView(batch) {
     ),
     element(
       "p",
-      "An agent wants to send this from your Mac. Nothing goes out until you approve it.",
+      "An agent wants to send this from your Mac, and needs your approval.",
     ),
     element("ol", cards),
     // Last, so that everything there is to check comes before it.
@@ -281,7 +416,7 @@ function batchView(batch) {
 const PROBLEMS = {
   gone: [
     "Nothing to approve here",
-    "This was already approved or cancelled, or it expired, or another request replaced it.",
+    "This was already approved or cancelled, or it expired, or another request replaced it. If you approved it, check on your Mac or ask your agent before anything is sent again.",
   ],
   answered: [
     "This isn't waiting any more",
@@ -682,27 +817,35 @@ async function startApp() {
   let isFinished = false;
   let cameBackAt = -Infinity;
   const finish = () => {
-    const isResult = ["done", "paired"].includes(main.className);
-    isFinished ||= isResult && !isAnswering && !isUnseen;
+    if (isAnswering) return;
+    isUnread = false;
+    isFinished ||= ["done", "paired"].includes(main.className);
   };
   const refresh = async () => {
+    const [latest, isTested, unconfirmed] = await Promise.all([
+      latestLink(),
+      hasTest(),
+      unconfirmedHost(),
+    ]);
+    // Nothing below waits, because a result can arrive at any moment, and must
+    // not be replaced before the user sees it.
+    const isNewer = latest !== null && latest !== currentLink;
     // These have nothing that the user could be reading or answering.
     const isIdle = ["app", "paired"].includes(main.className);
-    const latest = await latestLink();
-    const isNewer = latest !== null && latest !== currentLink;
+    // Texts are still going out, or some weren't sent.
+    const isFollowing = main.className === "progress";
     if (isAnswering) hasNewer ||= isNewer;
-    else if (isNewer && (isUnseen || hasNewer)) {
+    else if (isNewer && (isUnread || hasNewer || isFollowing)) {
       hasNewer = true;
       offerNewer();
     } else if (
       isNewer ||
       isFinished ||
-      (isIdle && (await hasTest())) ||
-      (awaitsHost && !(await unconfirmedHost()))
+      (isIdle && isTested) ||
+      (awaitsHost && !unconfirmed)
     ) {
       reload();
     }
-    isUnseen = false;
   };
   const tryRefresh = () => refresh().catch(() => {});
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
