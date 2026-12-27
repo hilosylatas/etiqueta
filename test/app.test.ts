@@ -24,6 +24,7 @@ import {
   isQuestion,
   person,
   progressFor,
+  prove,
   pushContent,
   resultFor,
   seal,
@@ -472,6 +473,7 @@ describe("the app, in Chrome", { skip }, () => {
     const sent = JSON.parse(approvals[0] ?? "");
     assert.equal(sent.action, "approve");
     assert.equal(sent.credential, credential.id);
+    assert.ok(!("also_allows_proof" in sent));
     const clientData = Buffer.from(sent.client_data, "base64url");
     const client = JSON.parse(clientData.toString());
     assert.equal(client.type, "webauthn.get");
@@ -493,6 +495,30 @@ describe("the app, in Chrome", { skip }, () => {
     await page.evaluate("void location.reload()");
     await page.heading("Notifications are off");
     assert.deepEqual(page.problems, []);
+  });
+
+  test("says what else approving allows, above the button", async () => {
+    const { page, credential, answerWith } = await pairedApp();
+    const from = pushContent(undefined, credential.id);
+    const batch = seal({ ...from, also_allows: 10 }, HOST, 2);
+    const answers: string[] = [];
+    answerWith((_, answer) => {
+      if (answer === undefined) return { status: 200, body: batch.sealed };
+      answers.push(answer);
+      return { status: 200, body: sentBy(batch, answer, 1) };
+    });
+    await saveLink(page, batch.hash);
+    await comeBack(page);
+    await page.heading("1 text to approve");
+    const text = await page.text();
+    const note = text.indexOf("also allows 10 more texts without asking.");
+    assert.ok(note > text.indexOf("hola"));
+    assert.ok(text.indexOf("Approve 1 text") > note);
+    // lata allows more only with this proof that the user was told.
+    await tap(page, "Approve 1 text");
+    await page.heading("Sent");
+    const { also_allows_proof } = JSON.parse(answers[0] ?? "");
+    assert.equal(also_allows_proof, prove(batch.key, "also allows 10"));
   });
 
   test("cancels without the passkey, and can try again", async () => {

@@ -11,7 +11,7 @@ import { decode, encode, readBytes, TooLong } from "./bytes.js";
  * @typedef {{ to: Recipient, text: string }} Text
  * @typedef {{ format: string, host: string, id: string, key: string }} Link
  * @typedef {{ host: string, id: string, key: string, credential: string }} Approval What it takes to answer here, with the passkey that lata expects.
- * @typedef {{ expiresAt: Date, texts: Text[] }} Content
+ * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null }} Content How many more texts approving allows, or null if only these.
  * @typedef {{ kind: "batch", host: string } & Content & ({ code: string } | { approval: Approval })} Batch With a code, the user answers in Messages instead.
  * @typedef {{ kind: "gone" | "try_again" | "warning" | "update" | "bad_link" }} Problem
  */
@@ -107,10 +107,10 @@ async function unseal(sealed, link) {
   );
   const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   const content = JSON.parse(decoder.decode(opened));
-  const { expiresAt, texts } = readContent(content);
-  if (format === "1") return { code: readCode(content), expiresAt, texts };
+  const shown = readContent(content);
+  if (format === "1") return { code: readCode(content), ...shown };
   const credential = readCredential(content);
-  return { approval: { host, id, key, credential }, expiresAt, texts };
+  return { approval: { host, id, key, credential }, ...shown };
 }
 
 /** @param {any} content */
@@ -135,7 +135,7 @@ function readCredential({ credential }) {
  * @returns {Content}
  */
 function readContent(content) {
-  const { expires_at, texts } = content;
+  const { expires_at, texts, also_allows } = content;
   const expiresAt = new Date(expires_at);
   const isValid =
     typeof expires_at === "string" &&
@@ -144,13 +144,20 @@ function readContent(content) {
     texts.length > 0 &&
     texts.every(
       (item) => typeof item?.text === "string" && isRecipient(item.to),
-    );
+    ) &&
+    // lata leaves it out if approving allows only these texts.
+    (also_allows === undefined || isAllowance(also_allows));
   if (!isValid) throw new Mismatch();
   return {
     expiresAt,
     texts: texts.map(({ to, text }) => ({ to, text })),
+    alsoAllows: also_allows ?? null,
   };
 }
+
+/** At most lata's highest hourly limit. @param {any} value */
+const isAllowance = (value) =>
+  Number.isInteger(value) && value >= 1 && value <= 1000;
 
 /** @param {any} value */
 const isTextOrNull = (value) => value === null || typeof value === "string";

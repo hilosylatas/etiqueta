@@ -1,4 +1,4 @@
-import { answerBatch, makeCancel, signApproval } from "./answer.js";
+import { answerBatch, makeCancel, proveTold, signApproval } from "./answer.js";
 import { openBatch, readLink } from "./batch.js";
 import { createPasskey, readPairing, sendPairing, subscribe } from "./pair.js";
 import { askProgress, finalText, progressText } from "./progress.js";
@@ -348,13 +348,21 @@ const cancelAction = (link) => ({
     }),
 });
 
-/** @param {Approval} approval @param {number} count */
-const approveAction = (approval, count) => ({
+/** @param {Approval} approval @param {number} count @param {number | null} alsoAllows */
+const approveAction = (approval, count, alsoAllows) => ({
   label: `Approve ${countTexts(count)}`,
   act: () =>
     answering(async () => {
       const { signal } = shown;
-      const answer = await signApproval(approval, signal);
+      const signed = await signApproval(approval, signal);
+      // An older lata refuses fields it doesn't know, but never allows more.
+      const answer =
+        alsoAllows === null
+          ? signed
+          : {
+              ...signed,
+              also_allows_proof: await proveTold(approval, alsoAllows),
+            };
       const outcome = await answerBatch(approval, answer, "approved", () => {
         // The screen may have turned while the user was asked for Face ID.
         if (isCutOff()) withdraw();
@@ -370,7 +378,7 @@ const approveAction = (approval, count) => ({
 
 /** @param {Batch} batch */
 function batchView(batch) {
-  const { host, expiresAt, texts } = batch;
+  const { host, expiresAt, texts, alsoAllows } = batch;
   const count = texts.length;
   const cards = texts.map(({ to, text }, index) =>
     element("li", [
@@ -393,6 +401,14 @@ function batchView(batch) {
       "An agent wants to send this from your Mac, and needs your approval.",
     ),
     element("ol", cards),
+    ...(alsoAllows === null
+      ? []
+      : [
+          element(
+            "p",
+            `Approving this also allows ${alsoAllows} more ${alsoAllows === 1 ? "text" : "texts"} without asking.`,
+          ),
+        ]),
     // Last, so that everything there is to check comes before it.
     ...("code" in batch
       ? [
@@ -405,7 +421,7 @@ function batchView(batch) {
           ]),
         ]
       : actionsView([
-          approveAction(batch.approval, count),
+          approveAction(batch.approval, count, alsoAllows),
           cancelAction(batch.approval),
         ])),
     element("p", `From ${host}. Expires ${expiry}.`, "quiet"),
