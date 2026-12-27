@@ -32,7 +32,7 @@ export function pushContent(texts?: Text[], credential = CREDENTIAL) {
 
 const hmac = (secret: Uint8Array, text: string) =>
   createHmac("sha256", secret).update(text).digest();
-const prove = (key: string, text: string) =>
+export const prove = (key: string, text: string) =>
   hmac(hmac(Buffer.from(key, "base64url"), "result"), text).toString(
     "base64url",
   );

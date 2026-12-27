@@ -52,6 +52,27 @@ describe("in Chrome", { skip }, () => {
     assert.deepEqual(page.problems, []);
   });
 
+  test("says what else approving allows, before how to answer", async () => {
+    const text = "last text";
+    for (const [also_allows, expected] of [
+      [undefined, null],
+      [1, "Approving this also allows 1 more text without asking."],
+      [10, "Approving this also allows 10 more texts without asking."],
+    ] as const) {
+      const from = content([{ to: person(), text }]);
+      const batch = seal({ ...from, also_allows });
+      const page = await chrome.open(batch.hash, holding(batch));
+      await page.heading("1 text to approve");
+      const shown = await page.text();
+      if (expected === null) {
+        assert.doesNotMatch(shown, /also allows/);
+        continue;
+      }
+      assert.ok(shown.indexOf(expected) > shown.indexOf(text));
+      assert.ok(shown.indexOf(CODE) > shown.indexOf(expected));
+    }
+  });
+
   test("HTML in a name or text stays text", async () => {
     const html = `</p></li></ol><img src=x onerror=alert(1)><script>alert(1)</script><a href="javascript:alert(1)">x</a>&lt;`;
     const batch = seal(content([{ to: person(html), text: html }]));

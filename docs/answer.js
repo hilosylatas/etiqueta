@@ -159,6 +159,17 @@ export async function signApproval({ id, credential }, signal) {
   };
 }
 
+/**
+ * Tells lata that the user saw how many more texts approving allows. Without
+ * it, lata allows only the ones in the batch.
+ *
+ * @param {{ key: string }} approval @param {number} alsoAllows
+ */
+export const proveTold = async ({ key }, alsoAllows) =>
+  encode(
+    await hmac(encode(await hmac(key, "result")), `also allows ${alsoAllows}`),
+  );
+
 /** @param {{ key: string }} approval */
 export const makeCancel = async ({ key }) => ({
   action: "cancel",

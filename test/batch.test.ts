@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { openBatch } from "../docs/batch.js";
 import fixture from "./fixtures/from-lata.json" with { type: "json" };
-import { content, HOST, person, seal } from "./helpers.ts";
+import { content, HOST, person, pushContent, seal } from "./helpers.ts";
 
 type Answer = () => Response | Promise<Response>;
 
@@ -33,7 +33,23 @@ test("opens what lata's own code sealed", async () => {
     code,
     expiresAt,
     texts,
+    // From before lata said this, so the page must still open it.
+    alsoAllows: null,
   });
+});
+
+test("reads how many more texts approving allows", async () => {
+  for (const [from, format] of [
+    [content(), 1],
+    [pushContent(), 2],
+  ] as const) {
+    for (const also_allows of [1, 10, 1000]) {
+      const { sealed, hash } = seal({ ...from, also_allows }, HOST, format);
+      const { result } = await open(hash, bytes(sealed));
+      assert.ok(result.kind === "batch");
+      assert.equal(result.alsoAllows, also_allows);
+    }
+  }
 });
 
 test("asks only the user's hilo, and tells it nothing else", async () => {
@@ -132,6 +148,11 @@ test("warns if anything about the content is unexpected", async () => {
     { ...good, texts: [...good.texts, { to: person("Ana"), text: null }] },
     { ...good, texts: [{ to: person("Ana") }] },
     { ...good, texts: [{ to: "Ana", text: "hola" }] },
+    // The user must not approve more than the page says.
+    ...[0, -1, 1.5, 1001, "10", null, true].map((also_allows) => ({
+      ...good,
+      also_allows,
+    })),
   ]) {
     const { sealed, hash } = seal(wrong);
     const { result } = await open(hash, bytes(sealed));

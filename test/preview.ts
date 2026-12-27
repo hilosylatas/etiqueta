@@ -23,6 +23,7 @@ const batch = seal({
     },
   ]),
   expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+  also_allows: 10,
 });
 
 const chrome = await launch({ headless: false });
