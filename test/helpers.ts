@@ -22,6 +22,18 @@ export const content = (
   credential = CREDENTIAL,
 ) => ({ credential, expires_at: "2030-01-02T03:04:05.000Z", texts });
 
+/** What lata says about a sender that an agent asked to allow. */
+export const senderContent = (
+  sender = "+15550100009",
+  credential = CREDENTIAL,
+) => ({
+  kind: "sender",
+  credential,
+  expires_at: "2030-01-02T03:04:05.000Z",
+  sender,
+  texts: { direct: 3, groups: 0, last_at: "2026-01-02T03:04:05.000Z" },
+});
+
 const hmac = (secret: Uint8Array, text: string) =>
   createHmac("sha256", secret).update(text).digest();
 export const prove = (key: string, text: string) =>
@@ -73,7 +85,7 @@ export const sentBy = (
     : resultFor(batch, "approved", count);
 
 /** Does what lata's seal() does. A string is encrypted as it is. */
-export function seal(from: unknown, host = HOST) {
+export function seal(from: unknown, host = HOST, format = 2) {
   const key = randomBytes(32);
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -89,6 +101,6 @@ export function seal(from: unknown, host = HOST) {
     host,
     id,
     key: key.toString("base64url"),
-    hash: `#2/${host}/${id}/${key.toString("base64url")}`,
+    hash: `#${format}/${host}/${id}/${key.toString("base64url")}`,
   };
 }

@@ -1,0 +1,27 @@
+{
+  "notification": {
+    "v": 3,
+    "at": 1893553445000,
+    "host": "mac.example.com",
+    "id": "shH77uvFjudS2GlsZPWnIUwrjqI0cYTSH_3A8jLpfks",
+    "key": "JgY-UUmoL5EnkUerEeK57askvYhprhLGVE0EqfCnpZw"
+  },
+  "sealed": "FTEX//Rq2P3zMz567ZWfiPLkEovU5Rm2F82p13EFxhXyyM+oYuU7AawEP+zctIiQAnKsDWE5gW0k7hfI275cQcCD5Kh4tYDjw0WwXBx+VWrfVBiO0HVryY0Qfq5izV4eT6KTnoud4jPbEMw2sY3Q9dP/m1sqQwUp/5ZID+EJCcZfvO8NFAYdssg6fFCtZ+Qg9REcqZSvJYiSUNYV76T6wqlA6z0kWR/eXca+f/RjAU5bgdHHFcGlUPTaZ4JavO2VaLgys8VdM10vk8iz9g==",
+  "cancel_proof": "wVVrAqLovuu_-TjVhJ99lKVU0z9rmYNy9vIrBe7Fszo",
+  "approved": {
+    "result": "approved",
+    "count": 1,
+    "proof": "-GfzEjL0dLsbNivITHz0cHrSpqwILnr8VL2lS6NbrTE"
+  },
+  "content": {
+    "kind": "sender",
+    "expires_at": "2030-01-02T03:04:05.000Z",
+    "sender": "+15550100009",
+    "texts": {
+      "direct": 3,
+      "groups": 1,
+      "last_at": "2030-01-01T14:10:00.000Z"
+    },
+    "credential": "AQIDBAUGBwg"
+  }
+}

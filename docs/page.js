@@ -14,10 +14,11 @@ import {
   saveUnconfirmedHost,
   unconfirmedHost,
 } from "./saved.js";
+import { ALLOWING, formatSender, historyText } from "./sender.js";
 import { makeVisible } from "./visible.js";
 
 /** @import { Outcome } from "./answer.js" */
-/** @import { Approval, Batch, Person, Problem, Recipient } from "./batch.js" */
+/** @import { Approval, Batch, Person, Problem, Recipient, SenderRequest } from "./batch.js" */
 /** @import { Pairing } from "./pair.js" */
 
 /**
@@ -146,7 +147,7 @@ function showOutcome(outcome, showDone) {
   if (outcome.kind === "unknown") mayHaveArrived = true;
   if (outcome.kind === "unknown" || outcome.kind === "try_again") {
     return mayHaveArrived
-      ? "Your answer may have gone through, but no reply came back. Tap again to find out, or check on your Mac. Don't have your agent send this again until you know."
+      ? "Your answer may have gone through, but no reply came back. Tap again to find out, or check on your Mac. Until you know, don't have your agent send or ask for this again."
       : "Your Mac is busy or not connected, so this didn't go through. Try again in a minute.";
   }
   if (outcome.kind === "refused") {
@@ -326,9 +327,9 @@ async function answering(act) {
   }
 }
 
-/** @param {{ host: string, id: string, key: string }} link */
+/** @param {{ host: string, id: string, key: string, isSender: boolean }} link */
 const cancelAction = (link) => ({
-  label: "Cancel",
+  label: link.isSender ? "Don't allow" : "Cancel",
   className: "secondary",
   act: () =>
     answering(async () => {
@@ -340,9 +341,52 @@ const cancelAction = (link) => ({
       );
       const count = outcome.kind === "done" ? outcome.count : 0;
       return showOutcome(outcome, () =>
+        show(
+          "done",
+          link.isSender
+            ? [
+                element("h1", "Not allowed"),
+                element(
+                  "p",
+                  "Agents still can't read this sender's texts, and can't ask you again for a day.",
+                ),
+              ]
+            : [
+                element("h1", "Cancelled"),
+                element("p", `${countTexts(count)} won't be sent.`),
+              ],
+        ),
+      );
+    }),
+});
+
+/** Runs just before an approval goes out. @param {AbortSignal} signal */
+function checkStillShown(signal) {
+  // The screen may have turned while the user was asked for Face ID.
+  if (isCutOff()) withdraw();
+  signal.throwIfAborted();
+  // From here on, only the result matters.
+  observer.disconnect();
+}
+
+/** @param {Approval} approval @param {string} sender */
+const allowAction = (approval, sender) => ({
+  label: "Allow",
+  act: () =>
+    answering(async () => {
+      const { signal } = shown;
+      const signed = await signApproval(approval, signal);
+      const outcome = await answerBatch(approval, signed, "approved", () =>
+        checkStillShown(signal),
+      );
+      return showOutcome(outcome, () =>
         show("done", [
-          element("h1", "Cancelled"),
-          element("p", `${countTexts(count)} won't be sent.`),
+          element("h1", "Allowed"),
+          element("p", [
+            "Agents can now read texts from ",
+            isolated(formatSender(sender)),
+            ". You can undo this on your Mac.",
+          ]),
         ]),
       );
     }),
@@ -363,18 +407,38 @@ const approveAction = (approval, count, alsoAllows) => ({
               ...signed,
               also_allows_proof: await proveTold(approval, alsoAllows),
             };
-      const outcome = await answerBatch(approval, answer, "approved", () => {
-        // The screen may have turned while the user was asked for Face ID.
-        if (isCutOff()) withdraw();
-        signal.throwIfAborted();
-        // From here on, only the result matters.
-        observer.disconnect();
-      });
+      const outcome = await answerBatch(approval, answer, "approved", () =>
+        checkStillShown(signal),
+      );
       return showOutcome(outcome, () => {
         showProgress(approval, count).catch(() => {});
       });
     }),
 });
+
+/** @param {string} host @param {Date} expiresAt */
+function originView(host, expiresAt) {
+  const expiry = expiresAt.toLocaleString([], {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return element("p", `From ${host}. Expires ${expiry}.`, "quiet");
+}
+
+/** @param {SenderRequest} request */
+function senderView({ host, expiresAt, sender, history, approval }) {
+  return [
+    element("h1", "Allow this sender?"),
+    element("div", [isolated(formatSender(sender))], "to who"),
+    element("p", `Not in your contacts. ${historyText(history)}`),
+    element("p", ALLOWING),
+    ...actionsView([
+      allowAction(approval, sender),
+      cancelAction({ ...approval, isSender: true }),
+    ]),
+    originView(host, expiresAt),
+  ];
+}
 
 /** @param {Batch} batch */
 function batchView(batch) {
@@ -387,10 +451,6 @@ function batchView(batch) {
       textView(text),
     ]),
   );
-  const expiry = expiresAt.toLocaleString([], {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
   return [
     element(
       "h1",
@@ -412,9 +472,9 @@ function batchView(batch) {
     // Last, so that everything there is to check comes before it.
     ...actionsView([
       approveAction(batch.approval, count, alsoAllows),
-      cancelAction(batch.approval),
+      cancelAction({ ...batch.approval, isSender: false }),
     ]),
-    element("p", `From ${host}. Expires ${expiry}.`, "quiet"),
+    originView(host, expiresAt),
   ];
 }
 
@@ -426,10 +486,10 @@ const PROBLEMS = {
   ],
   answered: [
     "This isn't waiting any more",
-    "Your first answer probably went through. To be sure, check on your Mac, or ask your agent what happened to these texts before it sends them again.",
+    "Your first answer probably went through. To be sure, check on your Mac, or ask your agent before anything is sent again.",
   ],
   try_again: [
-    "Couldn't get the texts",
+    "Couldn't get the request",
     "Your Mac may be asleep, offline or busy. Try again in a minute.",
   ],
   warning: [
@@ -454,7 +514,7 @@ const PROBLEMS = {
   ],
   bad_link: [
     "Nothing to show here",
-    "This page shows texts that an agent wants to send, so that you can check and approve them. To use it, pair your phone with lata, and open lata from your Home Screen.",
+    "This page shows what an agent is asking for, such as texts it wants to send, so that you can check and approve it. To use it, pair your phone with lata, and open lata from your Home Screen.",
   ],
 };
 
@@ -551,8 +611,10 @@ let currentLink = location.hash;
 async function showBatch(link) {
   currentLink = link;
   const result = await openBatch(link);
-  if (result.kind === "batch") {
-    show(result.kind, batchView(result));
+  if (result.kind === "batch" || result.kind === "sender") {
+    const view =
+      result.kind === "batch" ? batchView(result) : senderView(result);
+    show(result.kind, view);
     observer.observe(main);
   } else {
     show(result.kind, problemView(result.kind));

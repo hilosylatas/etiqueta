@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
 import type { Recipient } from "../docs/batch.js";
 import { type Hilo, hasChrome, launch } from "./browser.ts";
-import { content, HOST, person, seal } from "./helpers.ts";
+import { content, HOST, person, seal, senderContent } from "./helpers.ts";
 
 /** A hilo that has these batches and no others. */
 const holding =
@@ -250,6 +250,19 @@ describe("in Chrome", { skip }, () => {
     }
   });
 
+  test("refuses a sender that would be cut off, but can still decline", async () => {
+    const request = seal(senderContent(), HOST, 3);
+    const page = await chrome.open(request.hash, holding(request));
+    await page.heading("Allow this sender?");
+    await page.evaluate(
+      "void (document.querySelector('.who').style.cssText = 'white-space: nowrap; font-size: 200px')",
+    );
+    await page.heading("Don't approve this");
+    const text = await page.text();
+    assert.doesNotMatch(text, /555/);
+    assert.match(text, /Don't allow/);
+  });
+
   test("checks again when the screen gets narrower", async () => {
     const batch = seal(content([{ to: person("Ana"), text: chain(30) }]));
     const page = await chrome.open(batch.hash, holding(batch));
@@ -383,7 +396,7 @@ describe("in Chrome", { skip }, () => {
     ];
     const page = await chrome.open(batch.hash, () => answers.shift());
     for (const count of [1, 2]) {
-      await page.heading("Couldn't get the texts");
+      await page.heading("Couldn't get the request");
       assert.equal(page.lookups.length, count);
       // So that this waits for the next result, not the one on screen.
       await page.evaluate(
@@ -399,7 +412,7 @@ describe("in Chrome", { skip }, () => {
     const { hash } = seal(content());
     for (const [link, heading] of [
       [hash, "Nothing to approve here"],
-      ["#3/anything", "This page can't open that link"],
+      ["#4/anything", "This page can't open that link"],
       [hash.slice(0, -5), "Nothing to show here"],
     ] as const) {
       const page = await chrome.open(link, holding());

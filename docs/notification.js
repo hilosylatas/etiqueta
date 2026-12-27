@@ -1,7 +1,8 @@
 import { readLink } from "./batch.js";
 
-/** The version of the notification, which is also that of its link. */
-const VERSION = 2;
+/** The versions of the notification, which are also those of its link. */
+const BATCH_VERSION = 2;
+const SENDER_VERSION = 3;
 
 /**
  * What to show for a notification from lata, and the link to keep. It must
@@ -21,11 +22,11 @@ export function readNotification(message) {
     };
   }
   const { v, at, host, id, key, count } = message ?? {};
-  const hash = `#${VERSION}/${host}/${id}/${key}`;
+  const hash = `#${v}/${host}/${id}/${key}`;
+  const isSender = v === SENDER_VERSION;
   const isValid =
-    v === VERSION &&
+    (isSender || (v === BATCH_VERSION && Number.isInteger(count))) &&
     !("kind" in readLink(hash)) &&
-    Number.isInteger(count) &&
     Number.isInteger(at);
   if (!isValid) {
     return {
@@ -33,6 +34,16 @@ export function readNotification(message) {
       body: "This app can't open it. Check it on your Mac.",
       link: null,
       host: null,
+      isTest: false,
+    };
+  }
+  if (isSender) {
+    return {
+      title: "Allow a sender?",
+      // Not who, because others may see the screen.
+      body: "An agent wants to read someone's texts. Open this to see who.",
+      link: { hash, at },
+      host,
       isTest: false,
     };
   }
