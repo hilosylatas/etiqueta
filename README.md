@@ -32,6 +32,7 @@ flowchart LR
 1. lata encrypts what is waiting with a new key, and sends your phone a notification. The key is inside, encrypted to your phone.
 2. The app gets the encrypted texts from your [hilo](https://github.com/hilosylatas/hilo), checks that they are exactly what lata encrypted, and decrypts them.
 3. You approve with a passkey. It signs the hash of the encrypted texts, so it approves exactly what you saw. lata checks the signature on your Mac. Cancelling doesn't take the passkey, only a proof made with the key from the notification.
+4. While the screen is open, the app asks lata every 4 seconds how many of the texts were sent. It doesn't keep this, so if you close the app, ask your agent how it went, or check on your Mac.
 
 If you haven't paired a phone, lata can text you the link and a code instead. The page then only shows the texts, and you approve by replying to lata.
 
@@ -46,7 +47,7 @@ https://e.hilosylatas.dev/#<format version>/<your hilo>/<hash of the encrypted t
 ## Security
 
 - **hilo can't read, change or approve the texts.** It doesn't have the key or your passkey, and the page refuses anything that doesn't match the hash.
-- **hilo can't fake success.** The app says "Approved", "Cancelled" or "Paired" only if the result has lata's proof. hilo could still lose your answer, or say falsely that it failed.
+- **hilo can't fake success.** The app says "Approved", "Sent", "Cancelled" or "Paired" only if the result has lata's proof. hilo could still lose your answer, or say falsely that it failed.
 - **You do trust whoever publishes the page.** They can't approve without you, but they could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
 - **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
 - **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch, and you can't approve it there.
