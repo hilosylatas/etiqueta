@@ -59,7 +59,7 @@ https://e.hilosylatas.dev/#<format>/<your hilo>/<hash of the encrypted texts>/<k
 
 ## Host your own copy
 
-Publish the `docs` folder on any static host with https. On GitHub Pages, fork this repo, delete `docs/CNAME` or put your own domain in it, and publish the `docs` folder of the main branch. Then set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address. A passkey works only on the site where it was created, so if the address changes, pair your phone again.
+Publish the `site` folder on any static host with https. On GitHub Pages, fork this repo, enable workflows in its Actions tab, and choose "GitHub Actions" as the source in the Pages settings, where you can also set your own domain. Then run the "Site" workflow on the main branch. It also runs whenever main changes, and publishes only if the tests pass. After that, set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address. A passkey works only on the site where it was created, so if the address changes, pair your phone again.
 
 ## Development
 

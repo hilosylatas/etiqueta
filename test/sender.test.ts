@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answerBatch, makeCancel } from "../docs/answer.js";
-import { openBatch } from "../docs/batch.js";
-import { readNotification } from "../docs/notification.js";
-import { formatSender, historyText } from "../docs/sender.js";
+import { answerBatch, makeCancel } from "../site/answer.js";
+import { openBatch } from "../site/batch.js";
+import { readNotification } from "../site/notification.js";
+import { formatSender, historyText } from "../site/sender.js";
 import fixture from "./fixtures/from-lata-sender.json" with { type: "json" };
 import { content, HOST, seal, senderContent } from "./helpers.ts";
 

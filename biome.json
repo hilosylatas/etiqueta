@@ -1,5 +1,5 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
-  "files": { "includes": ["docs/**", "test/**", "*.json"] },
+  "files": { "includes": ["site/**", "test/**", "*.json"] },
   "formatter": { "indentStyle": "space" }
 }

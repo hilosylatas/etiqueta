@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import type { Recipient } from "../docs/batch.js";
+import type { Recipient } from "../site/batch.js";
 import { type Hilo, hasChrome, launch } from "./browser.ts";
 import { content, HOST, person, seal, senderContent } from "./helpers.ts";
 

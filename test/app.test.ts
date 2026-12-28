@@ -13,16 +13,16 @@ import {
   hmac,
   makeCancel,
   sendAnswer,
-} from "../docs/answer.js";
-import { openBatch } from "../docs/batch.js";
-import { readNotification } from "../docs/notification.js";
-import { readPairing, sendPairing } from "../docs/pair.js";
+} from "../site/answer.js";
+import { openBatch } from "../site/batch.js";
+import { readNotification } from "../site/notification.js";
+import { readPairing, sendPairing } from "../site/pair.js";
 import {
   askProgress,
   finalText,
   type Progress,
   progressText,
-} from "../docs/progress.js";
+} from "../site/progress.js";
 import { type Hilo, hasChrome, launch, PAGE } from "./browser.ts";
 import offer from "./fixtures/from-lata-allow.json" with { type: "json" };
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };

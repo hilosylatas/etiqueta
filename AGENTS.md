@@ -5,7 +5,7 @@ Standing rules for any coding agent working in this repo. Read [Approval from a 
 ## What this is
 
 A static page that shows what an agent is asking for through [lata](https://github.com/hilosylatas/lata): texts it wants to send, or a sender whose texts it wants to read. It gets that, encrypted, from [hilo](https://github.com/hilosylatas/hilo). It is also an app for the Home Screen, called lata there: once paired with lata, it gets notifications, and the user approves there with a passkey.
-- `docs/` is the published site, exactly as it is. Put nothing else in it.
+- `site/` is the published site, exactly as it is. Put nothing else in it.
   - `batch.js`: reads the link, then gets, checks and decrypts the texts or the sender. No DOM.
   - `sender.js`: the wording about a sender. No DOM.
   - `visible.js`: finds characters that can't be seen. No DOM.
@@ -15,6 +15,7 @@ A static page that shows what an agent is asking for through [lata](https://gith
   - `saved.js`: the little that the app keeps.
   - `page.js`: shows the result, and the steps for pairing.
 - `test/browser.ts` runs the page in Chrome without a server or network.
+- `.github/workflows/site.yml` checks every pull request, and publishes `site/` when main changes and the checks pass. Use only GitHub's own actions there, pinned to a commit.
 
 ## Hard rules
 
