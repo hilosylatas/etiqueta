@@ -380,12 +380,17 @@ async function answering(act) {
   }
 }
 
-/** @param {{ host: string, id: string, key: string, isSender: boolean }} link */
-const cancelAction = (link) => ({
+/**
+ * @param {{ host: string, id: string, key: string, isSender: boolean }} link
+ * @param {{ to: Recipient, box: HTMLInputElement } | null} offer
+ */
+const cancelAction = (link, offer = null) => ({
   label: link.isSender ? "Don't allow" : "Cancel",
   className: "secondary",
   act: () =>
     answering(async () => {
+      // Checking the box means nothing without approving, so say so.
+      const to = offer?.box.checked ? offer.to : null;
       const outcome = await answerBatch(
         link,
         await makeCancel(link),
@@ -406,7 +411,16 @@ const cancelAction = (link) => ({
               ]
             : [
                 element("h1", "Cancelled"),
-                element("p", `${countTexts(count)} won't be sent.`),
+                element(
+                  "p",
+                  to
+                    ? [
+                        `${countTexts(count)} won't be sent and you will still need to confirm before sending messages to `,
+                        allowedView(to),
+                        ".",
+                      ]
+                    : `${countTexts(count)} won't be sent.`,
+                ),
               ],
         ),
       );
@@ -620,7 +634,7 @@ function batchView(batch, challenge) {
     // Last, so that everything there is to check comes before it.
     ...actionsView([
       approveAction(batch.approval, count, alsoAllows, offer),
-      cancelAction({ ...batch.approval, isSender: false }),
+      cancelAction({ ...batch.approval, isSender: false }, offer),
     ]),
     originView(host, expiresAt),
   ];
