@@ -2,7 +2,8 @@ import { launch } from "./browser.ts";
 import { content, HOST, person, seal, senderContent } from "./helpers.ts";
 
 // Opens the page in Chrome with made-up texts, without a server or network. With
-// "sender", it shows a sender to allow instead.
+// "sender", it shows a sender to allow instead, and with "allow", a text to
+// someone whom the user can allow.
 
 const expires_at = new Date(Date.now() + 86_400_000).toISOString();
 const batch = seal({
@@ -36,7 +37,9 @@ const sender = seal(
   3,
 );
 
-const shown = process.argv[2] === "sender" ? sender : batch;
+const allow = seal({ ...content(), expires_at, offers_allow: true });
+
+const shown = { sender, allow }[process.argv[2] ?? ""] ?? batch;
 const chrome = await launch({ headless: false });
 await chrome.open(shown.hash, () => ({ status: 200, body: shown.sealed }));
 console.log("Quit this Chrome, or press Ctrl-C, when you're done.");

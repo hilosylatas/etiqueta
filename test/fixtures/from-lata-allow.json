@@ -1,0 +1,29 @@
+{
+  "notification": {
+    "v": 2,
+    "at": 1893467045000,
+    "host": "mac.example.com",
+    "id": "7HgjCSzCADd8ohK4pe4ilGGZ9KOzyi5noEMAH8A2Nq8",
+    "key": "b-J25sd_ZXLQT3ejKcAYnzMrP2QjH7edCiF5yNz-DOc",
+    "count": 1
+  },
+  "sealed": "MPl4IRhfe7/V63ILN+6VcLjySB61kzZjAQdZzZKqoFHYIJtf3S1c26i2F6oMWE3FazXYuYjZVuyb0+IYqrPMBe5hFc/RnobtFuql0SmQoftP+keSOSQL+qgS8d459ytgD92j4WYZiUB4bQUR2dcPrfCVVmAKlDcd3a7+r8+cWPzqst1nNoBz4grBqTrbwZ7TWsXBflQYf++6NOJ5hCClhQ+nFGu7BUQEVg/EY07G7o/pJQcgtHn4yDd2rDPtoReg5KtTcPPIlcVm3q40Jq+CcMclduqR0wtRFmd6R6PIdai6/g==",
+  "allow_challenge": "ZqFg8LwXFeF1b70DHHRthWJ4HRUm2CsKpDvzGliR7Rc",
+  "approved": {
+    "result": "approved",
+    "count": 1,
+    "proof": "-gjN_ffjc964rkTSracoRZ5yaY__ebZT5UuLSwzKL9A"
+  },
+  "content": {
+    "texts": [
+      {
+        "to": {
+          "kind": "person",
+          "name": "Ana Example",
+          "handle": "+15550100001"
+        },
+        "text": "hola"
+      }
+    ]
+  }
+}

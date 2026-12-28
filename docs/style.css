@@ -93,6 +93,27 @@ mark {
     600 1.15em ui-monospace,
     monospace;
 }
+.allow {
+  margin: 1.5rem 0;
+}
+.allow label {
+  display: flex;
+  gap: 0.8rem;
+  padding: 0.6rem 0;
+  cursor: pointer;
+}
+.allow input {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin: 0;
+}
+.allow span {
+  min-width: 0;
+}
+.allow p {
+  margin: 0;
+}
 button {
   padding: 0.7rem 1.2rem;
   border: 0;

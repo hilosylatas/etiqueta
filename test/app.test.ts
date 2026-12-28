@@ -7,7 +7,13 @@ import {
   verify,
 } from "node:crypto";
 import { after, before, describe, test } from "node:test";
-import { answerBatch, makeCancel, sendAnswer } from "../docs/answer.js";
+import {
+  allowChallenge,
+  answerBatch,
+  hmac,
+  makeCancel,
+  sendAnswer,
+} from "../docs/answer.js";
 import { openBatch } from "../docs/batch.js";
 import { readNotification } from "../docs/notification.js";
 import { readPairing, sendPairing } from "../docs/pair.js";
@@ -18,6 +24,7 @@ import {
   progressText,
 } from "../docs/progress.js";
 import { type Hilo, hasChrome, launch, PAGE } from "./browser.ts";
+import offer from "./fixtures/from-lata-allow.json" with { type: "json" };
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
 import {
   content,
@@ -76,6 +83,40 @@ test("opens what lata sends to a paired phone", async () => {
   assert.deepEqual(result.texts, texts);
   const { proof } = await makeCancel(result.approval);
   assert.equal(proof, fixture.cancel_proof);
+});
+
+test("reads lata's offer to allow the recipient, and signs what it expects", async () => {
+  const { link } = readNotification(offer.notification);
+  assert.ok(link);
+  const sealed = Buffer.from(offer.sealed, "base64");
+  const result = await openBatch(link.hash, {
+    fetch: async () => new Response(Uint8Array.from(sealed)),
+  });
+  assert.ok(result.kind === "batch");
+  assert.equal(result.offersAllow, true);
+  assert.deepEqual(result.texts, offer.content.texts);
+  const challenge = Buffer.from(await allowChallenge(result.approval.id));
+  assert.equal(challenge.toString("base64url"), offer.allow_challenge);
+  const { count } = offer.approved;
+  const key = await hmac(result.approval.key, "result");
+  const outcome = await sendAnswer(
+    result.approval,
+    {},
+    { result: "approved", key },
+    { fetch: async () => Response.json(offer.approved) },
+  );
+  assert.deepEqual(outcome, { kind: "done", count, isAllowed: true });
+  // hilo moves a part of what is signed into the count, to hide it.
+  const hidden = await sendAnswer(
+    result.approval,
+    {},
+    { result: "approved", key },
+    {
+      fetch: async () =>
+        Response.json({ ...offer.approved, count: `${count} allowed` }),
+    },
+  );
+  assert.deepEqual(hidden, { kind: "unknown" });
 });
 
 test("warns if lata doesn't say which passkey to use", async () => {
@@ -163,7 +204,11 @@ test("believes a result only with lata's own proof", async (t) => {
     t.mock.method(globalThis, "fetch", async () => Response.json(body));
     return answerBatch(batch, {}, expected);
   };
-  assert.deepEqual(await send(cancelled), { kind: "done", count: 3 });
+  assert.deepEqual(await send(cancelled), {
+    kind: "done",
+    count: 3,
+    isAllowed: false,
+  });
   const other = seal(content());
   for (const wrong of [
     { ...cancelled, proof: undefined },
@@ -576,6 +621,170 @@ describe("the app, in Chrome", { skip }, () => {
     await page.heading("Sent");
     const { also_allows_proof } = JSON.parse(answers[0] ?? "");
     assert.equal(also_allows_proof, prove(batch.key, "also allows 10"));
+  });
+
+  for (const isChecked of [true, false]) {
+    test(`signs whether the user allows the recipient: ${isChecked}`, async () => {
+      const { page, credential, answerWith } = await pairedApp();
+      const from = content(undefined, credential.id);
+      const batch = seal({ ...from, offers_allow: true });
+      const answers: string[] = [];
+      answerWith((_, answer) => {
+        if (answer === undefined) return { status: 200, body: batch.sealed };
+        answers.push(answer);
+        // First without lata's proof, as if hilo made it up.
+        const body =
+          answers.length === 1
+            ? Buffer.from('{"result":"approved","count":1}')
+            : sentBy(batch, answer, 1, isChecked);
+        return { status: 200, body };
+      });
+      await saveLink(page, batch.hash);
+      await comeBack(page);
+      await page.heading("1 text to approve");
+      if (isChecked) {
+        await page.evaluate("document.querySelector('.allow label').click()");
+      }
+      await tap(page, "Approve 1 text");
+      await page.until(
+        "document.querySelector('.status').textContent.includes('may have gone through')",
+      );
+      assert.doesNotMatch(await page.text(), /Agents can now/);
+      await tap(page, "Approve 1 text");
+      await page.heading("Sent");
+      const sent = JSON.parse(answers[1] ?? "");
+      const data = Buffer.from(sent.client_data, "base64url").toString();
+      const expected = isChecked
+        ? createHash("sha256")
+            .update(`allow recipient ${batch.id}`)
+            .digest("base64url")
+        : batch.id;
+      assert.equal(JSON.parse(data).challenge, expected);
+      // hilo passes on only the fields it knows.
+      assert.deepEqual(Object.keys(sent).sort(), [
+        "action",
+        "authenticator_data",
+        "client_data",
+        "credential",
+        "signature",
+      ]);
+      const text = await page.text();
+      const line =
+        "Agents can now text Ana Example without asking. You can undo this on your Mac.";
+      assert.equal(text.includes(line), isChecked);
+      assert.deepEqual(page.problems, []);
+    });
+  }
+
+  const CAN_NOW = "Agents can now text Ana Example without asking.";
+  const MAY_NOW = "agents may now be able to text this recipient";
+
+  /** Shows a text whose recipient can be allowed. `replies` are to approvals. */
+  async function offered(
+    replies: ((
+      batch: ReturnType<typeof seal>,
+      answer: string,
+    ) => { status: number; body?: Buffer })[],
+  ) {
+    const { page, credential, answerWith } = await pairedApp();
+    const from = content(undefined, credential.id);
+    const batch = seal({ ...from, offers_allow: true });
+    answerWith((_, answer) => {
+      if (answer === undefined) return { status: 200, body: batch.sealed };
+      if (isQuestion(answer)) {
+        return { status: 200, body: sentBy(batch, answer, 1) };
+      }
+      return replies.shift()?.(batch, answer) ?? { status: 404 };
+    });
+    await saveLink(page, batch.hash);
+    await comeBack(page);
+    await page.heading("1 text to approve");
+    return {
+      page,
+      tapBox: () =>
+        page.evaluate("document.querySelector('.allow input').click()"),
+      says: (text: string) =>
+        page.until(
+          `document.querySelector('.status').textContent.includes(${JSON.stringify(text)})`,
+        ),
+    };
+  }
+
+  test("says what lata allowed, not what was tapped last", async () => {
+    // hilo keeps the first answer, and delivers it instead of the second.
+    const { page, tapBox, says } = await offered([
+      () => ({ status: 503 }),
+      (batch) => ({
+        status: 200,
+        body: resultFor(batch, "approved", 1, true),
+      }),
+    ]);
+    await tapBox();
+    await tap(page, "Approve 1 text");
+    await says("busy or not connected");
+    await tapBox();
+    await tap(page, "Approve 1 text");
+    await page.heading("Sent");
+    assert.ok((await page.text()).includes(CAN_NOW));
+  });
+
+  test("says so if checking the box came too late", async () => {
+    const { page, tapBox, says } = await offered([
+      () => ({ status: 504 }),
+      (batch) => ({ status: 200, body: resultFor(batch, "approved", 1) }),
+    ]);
+    await tap(page, "Approve 1 text");
+    await says("may have gone through");
+    await tapBox();
+    await tap(page, "Approve 1 text");
+    await page.heading("Sent");
+    const text = await page.text();
+    assert.match(text, /still be asked about messages to Ana Example\./);
+    assert.doesNotMatch(text, /Agents can now/);
+  });
+
+  for (const isChecked of [true, false]) {
+    test(`warns that a lost answer may have allowed: ${isChecked}`, async () => {
+      const { page, tapBox, says } = await offered([() => ({ status: 504 })]);
+      if (isChecked) await tapBox();
+      await tap(page, "Approve 1 text");
+      await says("may have gone through");
+      // Unchecking it now doesn't take back what was sent.
+      if (isChecked) await tapBox();
+      await tap(page, "Approve 1 text");
+      await page.heading("This isn't waiting any more");
+      assert.equal((await page.text()).includes(MAY_NOW), isChecked);
+    });
+  }
+
+  test("can approve without the box if lata can't save the recipient", async () => {
+    const { page, tapBox, says } = await offered([
+      () => ({ status: 403 }),
+      (batch) => ({ status: 200, body: resultFor(batch, "approved", 1) }),
+    ]);
+    await tapBox();
+    await tap(page, "Approve 1 text");
+    await says("uncheck the box and try again");
+    await tapBox();
+    await tap(page, "Approve 1 text");
+    await page.heading("Sent");
+    assert.doesNotMatch(await page.text(), /Agents can now|may now/);
+  });
+
+  test("asks for the passkey right after the tap, also with the box checked", async () => {
+    const { page, tapBox } = await offered([]);
+    await tapBox();
+    // Safari may refuse if anything is awaited first, but Chrome doesn't.
+    const isAsked = await page.evaluate(`(() => {
+      let isAsked = false;
+      navigator.credentials.get = () => {
+        isAsked = true;
+        return new Promise(() => {});
+      };
+      document.querySelector(".actions button").click();
+      return isAsked;
+    })()`);
+    assert.equal(isAsked, true);
   });
 
   test("cancels without the passkey, and can try again", async () => {

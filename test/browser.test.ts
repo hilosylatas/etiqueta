@@ -72,6 +72,81 @@ describe("in Chrome", { skip }, () => {
     }
   });
 
+  const DONT_ASK = "Don't ask me again when sending messages to";
+
+  test("offers to allow the recipient, off and before how to answer", async () => {
+    const group: Recipient = {
+      kind: "group",
+      members: [{ name: "Ana", handle: "+15550100001" }],
+      last_used: null,
+      title: "Not to be trusted",
+    };
+    for (const [to, label, note] of [
+      [
+        person("Ana Ruiz"),
+        "Ana Ruiz",
+        "Any agent can then text +1 555 010 0001 without your approval.",
+      ],
+      [
+        person(null),
+        "+1 555 010 0001",
+        "Not in your contacts. Any agent can then text this number without your approval.",
+      ],
+      [
+        person(null, "ana@example.com"),
+        "ana@example.com",
+        "Not in your contacts. Any agent can then text this address without your approval.",
+      ],
+      [
+        person(""),
+        "+1 555 010 0001",
+        "Not in your contacts. Any agent can then text this number without your approval.",
+      ],
+      [
+        group,
+        "this group",
+        "Any agent can then text this group without your approval, even if someone new joins.",
+      ],
+    ] as const) {
+      const from = content([{ to, text: "last text" }]);
+      const batch = seal({ ...from, offers_allow: true });
+      const page = await chrome.open(batch.hash, holding(batch));
+      await page.heading("1 text to approve");
+      const shown = await page.text();
+      const parts = [
+        "last text",
+        `${DONT_ASK} ${label}`,
+        note,
+        "Approve 1 text",
+      ];
+      const places = parts.map((part) => shown.indexOf(part));
+      assert.ok(places.every((place, i) => place > (places[i - 1] ?? 0)));
+      const box = "document.querySelector('.allow input')";
+      assert.equal(await page.evaluate(`${box}.checked`), false);
+      const described = `document.getElementById(${box}.getAttribute("aria-describedby")).textContent`;
+      assert.equal(await page.evaluate(described), note);
+      assert.deepEqual(page.problems, []);
+    }
+  });
+
+  test("offers nothing if lata doesn't", async () => {
+    const batch = seal(content());
+    const page = await chrome.open(batch.hash, holding(batch));
+    await page.heading("1 text to approve");
+    assert.ok(!(await page.text()).includes(DONT_ASK));
+    assert.equal(await page.evaluate("document.querySelector('input')"), null);
+  });
+
+  test("refuses the text if whom it would allow is cut off", async () => {
+    const batch = seal({ ...content(), offers_allow: true });
+    const page = await chrome.open(batch.hash, holding(batch));
+    await page.heading("1 text to approve");
+    await page.evaluate(
+      "void (document.querySelector('.allow span').style.cssText = 'white-space: nowrap; font-size: 60px')",
+    );
+    await page.heading("Don't approve this");
+  });
+
   test("HTML in a name or text stays text", async () => {
     const html = `</p></li></ol><img src=x onerror=alert(1)><script>alert(1)</script><a href="javascript:alert(1)">x</a>&lt;`;
     const batch = seal(content([{ to: person(html), text: html }]));
