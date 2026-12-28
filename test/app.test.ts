@@ -771,6 +771,22 @@ describe("the app, in Chrome", { skip }, () => {
     assert.doesNotMatch(await page.text(), /Agents can now|may now/);
   });
 
+  for (const isChecked of [true, false]) {
+    test(`says what cancelling means for the box: ${isChecked}`, async () => {
+      const { page, tapBox } = await offered([
+        (batch) => ({ status: 200, body: resultFor(batch, "cancelled", 1) }),
+      ]);
+      if (isChecked) await tapBox();
+      await tap(page, "Cancel");
+      await page.heading("Cancelled");
+      const text = await page.text();
+      const line =
+        "1 text won't be sent and you will still need to confirm before sending messages to Ana Example.";
+      assert.equal(text.includes(line), isChecked);
+      assert.equal(text.includes("1 text won't be sent."), !isChecked);
+    });
+  }
+
   test("asks for the passkey right after the tap, also with the box checked", async () => {
     const { page, tapBox } = await offered([]);
     await tapBox();
