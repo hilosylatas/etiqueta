@@ -38,8 +38,22 @@ function element(tag, content, className) {
 /** @param {string} text */
 const visible = (text) =>
   makeVisible(text).map((part) =>
-    part.isHidden ? element("mark", part.text) : part.text,
+    part.isHidden ? hiddenView(part.text) : part.text,
   );
+
+/**
+ * Highlighting alone says nothing to a screen reader, which could read the
+ * number as a part of the text.
+ *
+ * @param {string} number
+ */
+function hiddenView(number) {
+  const mark = element("mark", number);
+  // A plain mark can't have a label.
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", `hidden character ${number}`);
+  return mark;
+}
 
 /**
  * Isolated, so that text in Hebrew or Arabic can't change the order of what is
@@ -105,23 +119,32 @@ function statusLine() {
  * Buttons that work one at a time. If one doesn't lead anywhere else, it says
  * why, and the user can try again.
  *
+ * They are never really disabled, because that would take the focus away from
+ * someone who uses a keyboard or a screen reader.
+ *
  * @param {{ label: string, className?: string, act: () => Promise<string | void> }[]} actions
  */
 function actionsView(actions) {
   const status = statusLine();
+  let isWorking = false;
+  const setWorking = (/** @type {boolean} */ value) => {
+    isWorking = value;
+    for (const each of buttons) each.setAttribute("aria-disabled", `${value}`);
+  };
   const buttons = actions.map(({ label, className, act }) => {
     const button = /** @type {HTMLButtonElement} */ (
       element("button", label, className)
     );
     button.addEventListener("click", async () => {
-      for (const each of buttons) each.disabled = true;
-      status.textContent = "";
+      if (isWorking) return;
+      setWorking(true);
+      status.textContent = "Working…";
       try {
         status.textContent = (await act()) ?? "";
       } catch (error) {
         status.textContent = problemWith(error);
       }
-      for (const each of buttons) each.disabled = false;
+      setWorking(false);
     });
     return button;
   });
@@ -296,6 +319,7 @@ let isUnread = false;
 
 /** Leaves the result on the screen until the user has seen it. */
 function offerNewer() {
+  announceNewer();
   if (main.querySelector(".newer")) return;
   const action = {
     label: "Show the newer request",
@@ -306,6 +330,16 @@ function offerNewer() {
         : reload(),
   };
   main.append(element("div", actionsView([action]), "newer"));
+}
+
+/**
+ * Only while the user is here, because a screen reader may not read what
+ * changed before. Coming back offers the request again, and so gets here again.
+ */
+function announceNewer() {
+  // Setting it again could repeat it.
+  if (document.hidden || notice.textContent) return;
+  notice.textContent = "A newer request is waiting.";
 }
 
 /**
@@ -451,6 +485,9 @@ function batchView(batch) {
       textView(text),
     ]),
   );
+  const list = element("ol", cards);
+  // Safari doesn't call it a list without its numbers.
+  list.setAttribute("role", "list");
   return [
     element(
       "h1",
@@ -460,7 +497,7 @@ function batchView(batch) {
       "p",
       "An agent wants to send this from your Mac, and needs your approval.",
     ),
-    element("ol", cards),
+    list,
     ...(alsoAllows === null
       ? []
       : [
@@ -518,6 +555,34 @@ const PROBLEMS = {
   ],
 };
 
+/**
+ * What the tab is called. Always fixed words, because the browser keeps it in
+ * its history. A problem is called what its heading says.
+ *
+ * @type {Record<string, string>}
+ */
+const TITLES = {
+  ...Object.fromEntries(
+    Object.entries(PROBLEMS).map(([kind, [title]]) => [kind, title]),
+  ),
+  batch: "Texts to approve",
+  sender: "Sender to allow",
+  progress: "Approved texts",
+  done: "Request answered",
+  pairing: "Pair this phone",
+  paired: "Phone paired",
+};
+
+const ANSWERED_BEFORE =
+  "You answered this before, and that may have gone through. Check on your Mac before your agent sends it again.";
+
+/** @type {{ label: string, className?: string, act: () => Promise<string | void> }} */
+const retryAction = {
+  label: "Try again",
+  // The user may have tapped Cancel since, without getting a reply.
+  act: async () => (mayHaveArrived ? ANSWERED_BEFORE : reload()),
+};
+
 /** @param {keyof typeof PROBLEMS} kind */
 function problemView(kind) {
   const [title, text] = PROBLEMS[kind];
@@ -534,22 +599,37 @@ function problemView(kind) {
       ...actionsView([pairAgainAction]),
     );
   }
-  if (kind === "cut_off" && mayHaveArrived) {
+  // Loading the page again would forget that an answer may have arrived, and
+  // offer to approve without saying so.
+  const canRetry = kind === "cut_off" && !mayHaveArrived;
+  if (kind === "cut_off") {
     view.push(
       element(
         "p",
-        "You answered this before, and that may have gone through. Check on your Mac before your agent sends it again.",
+        canRetry
+          ? "It may fit if you turn the phone or make the text smaller, then tap Try again."
+          : ANSWERED_BEFORE,
       ),
     );
   }
   if (kind === "warning" || kind === "cut_off") {
     const link = readLink(currentLink);
-    if (!("kind" in link)) view.push(...actionsView([cancelAction(link)]));
+    const actions = canRetry ? [retryAction] : [];
+    if (!("kind" in link)) actions.push(cancelAction(link));
+    if (actions.length > 0) view.push(...actionsView(actions));
   }
   return view;
 }
 
 const main = /** @type {HTMLElement} */ (document.querySelector("main"));
+
+/**
+ * Says what appears without a tap, only to a screen reader. It is outside what
+ * is replaced, because a line that is new itself may not be read.
+ */
+const notice = statusLine();
+notice.className = "notice";
+main.after(notice);
 
 const openedWith = location.hash;
 let isReloading = false;
@@ -561,6 +641,7 @@ function reload() {
   isReloading = true;
   shown.abort();
   main.replaceChildren();
+  notice.textContent = "";
   location.reload();
 }
 
@@ -574,8 +655,10 @@ function show(kind, view) {
   if (isReloading || location.hash !== openedWith) return;
   shown.abort();
   shown = new AbortController();
+  document.title = TITLES[kind] ?? "lata";
   main.className = kind;
   main.replaceChildren(...view);
+  notice.textContent = "";
   main.removeAttribute("aria-busy");
   // So that a screen reader starts with the result.
   const title = main.querySelector("h1");
