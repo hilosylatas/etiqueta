@@ -246,10 +246,14 @@ export async function launch(options: { headless: boolean }) {
       evaluate,
       until,
       resize,
-      /** Waits for this heading, once the page has a result. */
+      /**
+       * Waits for this heading, once the page has a result. The page checks that
+       * all of it fits just before Chrome draws it, so this waits for that too.
+       */
       heading: (text: string) =>
         until(
-          `document.querySelector("main:not([aria-busy]) h1")?.textContent === ${JSON.stringify(text)}`,
+          `new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)))
+            .then(() => document.querySelector("main:not([aria-busy]) h1")?.textContent === ${JSON.stringify(text)})`,
         ),
       text: (): Promise<string> => evaluate("document.body.innerText"),
       screenshot: async (): Promise<Buffer> => {

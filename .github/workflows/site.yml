@@ -10,11 +10,12 @@ permissions: {}
 
 jobs:
   test:
-    # Has Chrome where the tests look for it.
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      CHROME_PATH: /usr/bin/google-chrome
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +27,9 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       # Without Chrome, the browser tests would be skipped and this would pass.
-      - run: test -x "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+      - run: test -x "$CHROME_PATH"
+      # Without a font for Hindi, the texts that test what fits are too wide.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-core
       - run: npm test
 
   # A separate job with a new checkout, so that nothing from npm can change what
