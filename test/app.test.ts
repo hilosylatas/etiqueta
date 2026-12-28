@@ -621,7 +621,8 @@ describe("the app, in Chrome", { skip }, () => {
     await comeBack(page);
     await page.heading("1 text to approve");
     const status = "document.querySelector('.status').textContent";
-    const isIdle = "!document.querySelector('.actions button').disabled";
+    const isIdle =
+      "document.querySelector('.actions button').ariaDisabled !== 'true'";
     for (const expected of [
       "didn't go through",
       "may have gone through",
@@ -710,6 +711,63 @@ describe("the app, in Chrome", { skip }, () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     assert.deepEqual(answers, []);
     assert.match(await page.text(), /Don't approve this/);
+  });
+
+  /** The app with a batch that fits only until the screen turns. */
+  async function wideApp() {
+    const { page, credential, answerWith } = await pairedApp();
+    const texts = [{ to: person(), text: wide }];
+    const batch = seal(content(texts, credential.id));
+    // No answer gets a reply.
+    answerWith((_, answer) =>
+      answer === undefined
+        ? { status: 200, body: batch.sealed }
+        : { status: 504 },
+    );
+    await page.resize(700);
+    await saveLink(page, batch.hash);
+    await comeBack(page);
+    await page.heading("1 text to approve");
+    return page;
+  }
+  const LABELS =
+    "[...document.querySelectorAll('button')].map((each) => each.textContent)";
+
+  test("the app can try again once a batch fits", async () => {
+    const page = await wideApp();
+    await page.resize(320);
+    await page.heading("Don't approve this");
+    assert.deepEqual(await page.evaluate(LABELS), ["Try again", "Cancel"]);
+    await page.resize(700);
+    await tap(page, "Try again");
+    await page.heading("1 text to approve");
+    assert.ok((await page.text()).includes(wide));
+  });
+
+  test("trying again never hides that an answer may have gone through", async () => {
+    // Answered before it stopped fitting.
+    const page = await wideApp();
+    const answered =
+      "document.body.innerText.includes('may have gone through')";
+    await tap(page, "Approve 1 text");
+    await page.until(answered);
+    await page.resize(320);
+    await page.heading("Don't approve this");
+    assert.deepEqual(await page.evaluate(LABELS), ["Cancel"]);
+    assert.match(await page.text(), /You answered this before/);
+    assert.doesNotMatch(await page.text(), /Try again/);
+    // Answered after.
+    const other = await wideApp();
+    await other.resize(320);
+    await other.heading("Don't approve this");
+    await tap(other, "Cancel");
+    await other.until(answered);
+    await other.resize(700);
+    await tap(other, "Try again");
+    await other.until(
+      "document.querySelector('.status').textContent.includes('You answered this before')",
+    );
+    await other.heading("Don't approve this");
   });
 
   test("a newer batch waits until the user knows the result", async () => {
@@ -1025,6 +1083,10 @@ describe("the app, in Chrome", { skip }, () => {
     await pause(100);
     await page.evaluate("release()");
     await page.until("document.querySelector('.newer')");
+    assert.equal(
+      await page.evaluate("document.querySelector('.notice').textContent"),
+      "A newer request is waiting.",
+    );
     // Answers again, now that the button is there.
     await app.approve();
     await page.until("window.release");
@@ -1034,6 +1096,73 @@ describe("the app, in Chrome", { skip }, () => {
     );
     await page.evaluate("release()");
     await app.says("may have gone through");
+  });
+
+  test("a newer request is announced once the user is back, and only once", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    app.setApproval(504);
+    await page.evaluate(HOLD_REPLY);
+    await app.approve();
+    await page.until("window.release");
+    await saveLink(page, seal(content()).hash);
+    await comeBack(page);
+    await pause(100);
+    await page.evaluate(`{
+      window.notices = [];
+      const notice = document.querySelector(".notice");
+      new MutationObserver(() => notices.push(notice.textContent))
+        .observe(notice, { childList: true, characterData: true, subtree: true });
+    }`);
+    await app.setHidden(true);
+    await page.evaluate("release()");
+    await page.until("document.querySelector('.newer')");
+    await app.says("may have gone through");
+    // A screen reader may not read what changes while the app is hidden.
+    assert.deepEqual(await page.evaluate("notices"), []);
+    await app.setHidden(false);
+    await page.until("notices.length > 0");
+    await app.setHidden(true);
+    await app.setHidden(false);
+    await pause();
+    assert.deepEqual(await page.evaluate("notices"), [
+      "A newer request is waiting.",
+    ]);
+    const offers = "document.querySelectorAll('.newer').length";
+    assert.equal(await page.evaluate(offers), 1);
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("a button keeps the focus while it works, and works only once", async () => {
+    const app = await waitingApp();
+    const { page } = app;
+    app.setApproval(504);
+    await page.evaluate(HOLD_REPLY);
+    await page.evaluate(`{
+      const send = window.fetch;
+      window.posts = 0;
+      window.fetch = (...args) => {
+        if (args[1]?.method === "POST") posts += 1;
+        return send(...args);
+      };
+    }`);
+    await page.evaluate("document.querySelector('.actions button').focus()");
+    await app.approve();
+    await page.until("window.release");
+    await app.says("Working…");
+    await app.approve();
+    await tap(page, "Cancel");
+    // Two frames, because Chrome moves the focus only when it draws.
+    await page.evaluate(
+      "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))",
+    );
+    const focused = "document.activeElement.textContent";
+    assert.equal(await page.evaluate(focused), "Approve 2 texts");
+    await page.evaluate("release()");
+    await app.says("may have gone through");
+    assert.equal(await page.evaluate(focused), "Approve 2 texts");
+    assert.equal(await page.evaluate("posts"), 1);
+    assert.deepEqual(page.problems, []);
   });
 
   test("a newer request doesn't hide what failed", async () => {
@@ -1396,7 +1525,7 @@ describe("the app, in Chrome", { skip }, () => {
       const before = sent;
       await tap(page, "Create a passkey");
       await page.until(
-        `!document.querySelector('button').disabled && document.querySelector('.status').textContent.includes(${JSON.stringify(expected)})`,
+        `document.querySelector('button').ariaDisabled !== 'true' && document.querySelector('.status').textContent.includes(${JSON.stringify(expected)})`,
       );
       assert.equal(sent, before + 1);
     };

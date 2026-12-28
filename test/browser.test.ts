@@ -122,6 +122,13 @@ describe("in Chrome", { skip }, () => {
       "U+E0068",
       "U+200B",
     ]);
+    // What a screen reader says instead.
+    const labels = `[...document.querySelectorAll("mark[role=img]")].map((mark) => mark.ariaLabel)`;
+    assert.deepEqual(await page.evaluate(labels), [
+      "hidden character U+202E",
+      "hidden character U+E0068",
+      "hidden character U+200B",
+    ]);
     const shown: string = await page.evaluate("document.body.textContent");
     for (const hidden of ["\u{202e}", "\u{e0068}", "\u{200b}"]) {
       assert.ok(!shown.includes(hidden));
@@ -275,6 +282,32 @@ describe("in Chrome", { skip }, () => {
     assert.deepEqual(page.problems, []);
   });
 
+  test("shows all of it after trying again on a wider screen", async () => {
+    const text = chain(30);
+    const batch = seal(content([{ to: person("Ana"), text }]));
+    const page = await chrome.open(batch.hash, holding(batch));
+    await page.resize(320);
+    await page.heading("Don't approve this");
+    assert.match(await page.text(), /then tap Try again/);
+    const retry = "document.querySelector('button')";
+    assert.equal(await page.evaluate(`${retry}.textContent`), "Try again");
+    // It still doesn't fit, so none of it may appear.
+    await page.evaluate("void (window.isOld = true)");
+    await page.evaluate(`${retry}.click()`);
+    await page.until("!window.isOld");
+    await page.heading("Don't approve this");
+    assert.doesNotMatch(await page.text(), /\u{915}/u);
+    await page.resize(700);
+    await page.until("innerWidth === 700");
+    await page.heading("Don't approve this");
+    await page.evaluate(`${retry}.click()`);
+    await page.heading("1 text to approve");
+    assert.deepEqual(await page.evaluate(SHOWN), [
+      { to: "To: Ana (+15550100001)", text },
+    ]);
+    assert.deepEqual(page.problems, []);
+  });
+
   test("checks again when the text gets larger", async () => {
     const batch = seal(content([{ to: person("Ana"), text: chain(20) }]));
     const page = await chrome.open(batch.hash, holding(batch));
@@ -370,6 +403,29 @@ describe("in Chrome", { skip }, () => {
     );
     await page.until("document.body.innerText.includes('second')");
     assert.doesNotMatch(await page.evaluate("sessionStorage.seen"), /first/);
+  });
+
+  test("the tab says what kind of page it is, in fixed words", async () => {
+    const batch = seal(content());
+    const sender = seal(senderContent(), HOST, 3);
+    const swapped: Hilo = () => ({ status: 200, body: batch.sealed });
+    for (const [hash, hilo, heading, title] of [
+      [batch.hash, holding(batch), "1 text to approve", "Texts to approve"],
+      [sender.hash, holding(sender), "Allow this sender?", "Sender to allow"],
+      [sender.hash, swapped, "Don't approve this", "Don't approve this"],
+    ] as const) {
+      const page = await chrome.open(hash, hilo);
+      await page.heading(heading);
+      assert.equal(await page.evaluate("document.title"), title);
+    }
+  });
+
+  test("the texts are still a list without numbers", async () => {
+    const batch = seal(content());
+    const page = await chrome.open(batch.hash, holding(batch));
+    await page.heading("1 text to approve");
+    const role = "document.querySelector('ol').getAttribute('role')";
+    assert.equal(await page.evaluate(role), "list");
   });
 
   test("a warning shows nothing from the batch", async () => {
