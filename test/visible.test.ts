@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { makeVisible } from "../docs/visible.js";
+import { makeVisible } from "../site/visible.js";
 
 /** Puts what is hidden in brackets. */
 const show = (text: string) =>

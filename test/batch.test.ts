@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
-import { openBatch } from "../docs/batch.js";
+import { openBatch } from "../site/batch.js";
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
 import { content, HOST, person, seal } from "./helpers.ts";
 

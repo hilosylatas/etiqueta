@@ -4,8 +4,8 @@ import {
   createHmac,
   randomBytes,
 } from "node:crypto";
-import type { Recipient, Text } from "../docs/batch.js";
-import type { Progress } from "../docs/progress.js";
+import type { Recipient, Text } from "../site/batch.js";
+import type { Progress } from "../site/progress.js";
 
 export const HOST = "mac.example.com";
 

@@ -11,7 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 // network.
 
 export const PAGE = "https://e.hilosylatas.dev/";
-const DOCS = new URL("../docs/", import.meta.url);
+const SITE = new URL("../site/", import.meta.url);
 const TYPES: Record<string, string> = {
   html: "text/html; charset=utf-8",
   css: "text/css",
@@ -20,7 +20,7 @@ const TYPES: Record<string, string> = {
   png: "image/png",
   svg: "image/svg+xml",
 };
-const published = new Set(readdirSync(DOCS));
+const published = new Set(readdirSync(SITE));
 
 const chromePath =
   process.env.CHROME_PATH ??
@@ -141,7 +141,7 @@ export async function launch(options: { headless: boolean }) {
         const name = url.pathname.slice(1) || "index.html";
         const type = TYPES[name.split(".").at(-1) ?? ""];
         if (type && published.has(name)) {
-          return respond(200, type, await readFile(new URL(name, DOCS)));
+          return respond(200, type, await readFile(new URL(name, SITE)));
         }
         if (name === "favicon.ico") {
           return respond(404, "text/plain", Buffer.alloc(0));
