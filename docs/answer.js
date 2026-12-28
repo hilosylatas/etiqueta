@@ -15,7 +15,7 @@ const TIMEOUT_MS = 40_000;
  * "try_again" means that lata certainly didn't act on it, and "unknown" that it
  * may have.
  *
- * @typedef {{ kind: "done", count: number } | { kind: "gone" | "refused" | "try_again" | "unknown" }} Outcome
+ * @typedef {{ kind: "done", count: number, isAllowed: boolean } | { kind: "gone" | "refused" | "try_again" | "unknown" }} Outcome `isAllowed` is whether lata also allowed the recipient.
  */
 
 /**
@@ -66,8 +66,17 @@ export async function sendAnswer(to, answer, expected, options = {}) {
     if (response.status !== 200) return { kind: "unknown" };
     const { count, proof } = await readReply(response);
     // hilo could make up the rest, or change the count.
-    const isProved = await hasProof(expected, count, proof);
-    return isProved ? { kind: "done", count: count ?? 0 } : { kind: "unknown" };
+    // The count is part of what is signed, so as text it could hold the rest of
+    // another result, such as that lata also allowed the recipient.
+    if (expected.result !== "paired" && !Number.isSafeInteger(count)) {
+      return { kind: "unknown" };
+    }
+    if (await hasProof(expected, count, proof)) {
+      return { kind: "done", count: count ?? 0, isAllowed: false };
+    }
+    return (await hasAllowedProof(expected, count, proof))
+      ? { kind: "done", count, isAllowed: true }
+      : { kind: "unknown" };
   } catch {
     // Sending it again is safe, because lata takes only the first.
     return { kind: "unknown" };
@@ -95,6 +104,15 @@ export const hmac = async (key, purpose) =>
 /** @param {Expected} expected @param {unknown} count @param {unknown} proof */
 const hasProof = ({ result, key }, count, proof) =>
   isSigned(key, result === "paired" ? result : `${result} ${count}`, proof);
+
+/**
+ * Whether lata says that it also allowed the recipient. That can be so even if
+ * the last answer didn't ask for it, because an earlier one can arrive first.
+ *
+ * @param {Expected} expected @param {unknown} count @param {unknown} proof
+ */
+const hasAllowedProof = async ({ result, key }, count, proof) =>
+  result === "approved" && isSigned(key, `approved ${count} allowed`, proof);
 
 /**
  * @param {BufferSource} key
@@ -129,18 +147,35 @@ export const answerBatch = async (batch, answer, result, onSend) =>
   );
 
 /**
+ * What the passkey signs if the user also allows the recipient from now on. It
+ * takes the place of the ID, so that hilo can't add that choice, or drop it.
+ *
+ * @param {string} id
+ */
+export const allowChallenge = (id) =>
+  crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`allow recipient ${id}`),
+  );
+
+/**
  * Asks for the user's passkey. It signs the batch's ID, which is the hash of
  * what this page showed.
  *
  * @param {Approval} approval
  * @param {AbortSignal} signal Closes the request, if the batch is withdrawn.
+ * @param {BufferSource} [challenge] From `allowChallenge`, if the user also allows the recipient. Made beforehand, because Safari may refuse to ask for the passkey if anything else is awaited after the tap.
  */
-export async function signApproval({ id, credential }, signal) {
+export async function signApproval(
+  { id, credential },
+  signal,
+  challenge = decode(id),
+) {
   const made = /** @type {PublicKeyCredential} */ (
     await navigator.credentials.get({
       signal,
       publicKey: {
-        challenge: decode(id),
+        challenge,
         rpId: location.hostname,
         allowCredentials: [{ type: "public-key", id: decode(credential) }],
         userVerification: "required",

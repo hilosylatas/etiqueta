@@ -46,8 +46,10 @@ export function resultFor(
   { key }: { key: string },
   result: "approved" | "cancelled",
   count: number,
+  isAllowed = false,
 ) {
-  const proof = prove(key, `${result} ${count}`);
+  const signed = `${result} ${count}${isAllowed ? " allowed" : ""}`;
+  const proof = prove(key, signed);
   return Buffer.from(JSON.stringify({ result, count, proof }));
 }
 
@@ -79,10 +81,11 @@ export const sentBy = (
   batch: { key: string },
   answer: string,
   count: number,
+  isAllowed = false,
 ) =>
   isQuestion(answer)
     ? progressFor(batch, answer, { sent: count })
-    : resultFor(batch, "approved", count);
+    : resultFor(batch, "approved", count, isAllowed);
 
 /** Does what lata's seal() does. A string is encrypted as it is. */
 export function seal(from: unknown, host = HOST, format = 2) {

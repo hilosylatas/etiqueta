@@ -24,7 +24,7 @@ A static page that shows what an agent is asking for through [lata](https://gith
 4. **No dependencies in the page, and nothing from other sites.** Don't loosen the content security policy.
 5. **Never log or send** what the page opens, or any part of the link except the ID, which goes to hilo. **Store only** what `saved.js` does, and only in the installed app: the latest link, until it is answered or gone, the times of its notification and of the last test, and the paired hostname, also while it isn't confirmed. A page in a browser stores nothing.
 6. **A change must not break links from the lata people already run.** The format belongs to lata's `src/send/approval.ts`. Format 2 is a batch of texts, and format 3 a sender. A breaking change needs a new version number there, and the page must open both until lata has stopped sending the old one. Pairing and answers belong to lata's `src/phone/`, and `test/fixtures/` has examples from its real code.
-7. **Never offer to approve** a batch unless all of it is on the screen, and sign only the ID of that batch. The same goes for a sender. Never replace what is shown unless the user just came back or tapped a notification.
+7. **Never offer to approve** a batch unless all of it is on the screen, and sign only the ID of that batch. If the user checked the box to allow the recipient, sign the hash that `answer.js` makes from that ID instead, never anything else. The same goes for a sender, which has no such box. Never replace what is shown unless the user just came back or tapped a notification.
 8. **How sending goes is a convenience, not a record.** The app shows it only while it is open. lata has the record, and the agent can ask for it. Only what lata signed may change the result on the screen, or let the app move on from it. Anything else only adds a note. "Sent" means that Messages sent it, not that it was delivered, and the app stops asking then.
 9. Tests use made-up names, numbers and texts.
 
@@ -37,7 +37,7 @@ A static page that shows what an agent is asking for through [lata](https://gith
 
 - Install: `npm ci`
 - Test: `npm test`
-- See it in Chrome: `npm run preview`, or `npm run preview -- sender`
+- See it in Chrome: `npm run preview`, `npm run preview -- sender` or `npm run preview -- allow`
 - Typecheck: `npm run typecheck`
 - Lint and check formatting: `npm run lint` (fix with `npm run format`)
 

@@ -33,7 +33,7 @@ test("opens a sender that lata's own code sealed, and believes its result", asyn
     Response.json(fixture.approved),
   );
   const outcome = await answerBatch({ host, id, key }, {}, "approved");
-  assert.deepEqual(outcome, { kind: "done", count: 1 });
+  assert.deepEqual(outcome, { kind: "done", count: 1, isAllowed: false });
 });
 
 test("a batch can't pass for a sender, or a sender for a batch", async () => {

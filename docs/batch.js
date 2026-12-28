@@ -11,7 +11,7 @@ import { decode, encode, readBytes, TooLong } from "./bytes.js";
  * @typedef {{ to: Recipient, text: string }} Text
  * @typedef {{ host: string, id: string, key: string, isSender: boolean }} Link
  * @typedef {{ host: string, id: string, key: string, credential: string }} Approval What it takes to answer here, with the passkey that lata expects.
- * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null }} Content How many more texts approving allows, or null if only these.
+ * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null, offersAllow: boolean }} Content How many more texts approving allows, or null if only these. And whether the user can choose to allow the recipient from now on.
  * @typedef {{ kind: "batch", host: string } & Content & { approval: Approval }} Batch
  * @typedef {{ direct: number, groups: number, lastAt: Date | null }} History How many texts someone sent the user, and to groups that the user is in.
  * @typedef {{ expiresAt: Date, sender: string, history: History }} SenderContent
@@ -139,7 +139,7 @@ function readCredential({ credential }) {
  * @returns {Content}
  */
 function readContent(content) {
-  const { expires_at, texts, also_allows } = content;
+  const { expires_at, texts, also_allows, offers_allow } = content;
   const expiresAt = new Date(expires_at);
   const isValid =
     typeof expires_at === "string" &&
@@ -150,12 +150,14 @@ function readContent(content) {
       (item) => typeof item?.text === "string" && isRecipient(item.to),
     ) &&
     // lata leaves it out if approving allows only these texts.
-    (also_allows === undefined || isAllowance(also_allows));
+    (also_allows === undefined || isAllowance(also_allows)) &&
+    (offers_allow === undefined || isOffer(content));
   if (!isValid) throw new Mismatch();
   return {
     expiresAt,
     texts: texts.map(({ to, text }) => ({ to, text })),
     alsoAllows: also_allows ?? null,
+    offersAllow: offers_allow ?? false,
   };
 }
 
@@ -194,6 +196,18 @@ function readSender({ kind, expires_at, sender, texts }) {
 /** At most lata's highest hourly limit. @param {any} value */
 const isAllowance = (value) =>
   Number.isInteger(value) && value >= 1 && value <= 1000;
+
+/**
+ * Only for one recipient, and never together with allowing more texts, because
+ * the two are easy to confuse.
+ *
+ * @param {any} content
+ */
+const isOffer = ({ texts, also_allows, offers_allow }) =>
+  offers_allow === true &&
+  also_allows === undefined &&
+  texts.length === 1 &&
+  texts[0].to.kind !== "missing_group";
 
 /** @param {any} value */
 const isTextOrNull = (value) => value === null || typeof value === "string";

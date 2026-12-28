@@ -1,4 +1,10 @@
-import { answerBatch, makeCancel, proveTold, signApproval } from "./answer.js";
+import {
+  allowChallenge,
+  answerBatch,
+  makeCancel,
+  proveTold,
+  signApproval,
+} from "./answer.js";
 import { openBatch, readLink } from "./batch.js";
 import { createPasskey, readPairing, sendPairing, subscribe } from "./pair.js";
 import { askProgress, finalText, progressText } from "./progress.js";
@@ -164,6 +170,8 @@ const countTexts = (count) => (count === 1 ? "1 text" : `${count} texts`);
 
 /** Whether an earlier answer about what is shown may have reached lata. */
 let mayHaveArrived = false;
+/** Whether an answer that also allows the recipient was sent. */
+let mayHaveAllowed = false;
 
 /** @param {Outcome} outcome @param {() => void} showDone */
 function showOutcome(outcome, showDone) {
@@ -179,7 +187,17 @@ function showOutcome(outcome, showDone) {
   // Even forgetting would create the storage, in a browser.
   if (isInstalled) forgetLink(currentLink).catch(() => {});
   if (outcome.kind === "done") return showDone();
-  show("gone", problemView(mayHaveArrived ? "answered" : "gone"));
+  const view = problemView(mayHaveArrived ? "answered" : "gone");
+  if (mayHaveAllowed) {
+    view.push(
+      element(
+        "p",
+        "You also checked the box, so agents may now be able to text this recipient without asking. To find out, run this in the lata folder on your Mac:",
+      ),
+      element("p", "npm run recipients -- list", "code"),
+    );
+  }
+  show("gone", view);
 }
 
 /** How often to ask. lata allows twice as many. */
@@ -200,8 +218,9 @@ const MAX_LOST = 3;
  *
  * @param {Approval} approval
  * @param {number} count
+ * @param {Node | null} line What became of allowing the recipient, if anything.
  */
-async function showProgress(approval, count) {
+async function showProgress(approval, count, line) {
   const heading = element("h1", "");
   const facts = statusLine();
   const note = statusLine();
@@ -217,7 +236,7 @@ async function showProgress(approval, count) {
   // Always, because the app can't know whether this will ever change. In a
   // browser, the user can close the page.
   const done = isInstalled ? [doneView()] : [];
-  show("progress", [heading, facts, note, ...done]);
+  show("progress", [heading, facts, note, ...(line ? [line] : []), ...done]);
   const { signal } = shown;
   let heardAt = performance.now();
   let changedAt = heardAt;
@@ -426,13 +445,92 @@ const allowAction = (approval, sender) => ({
     }),
 });
 
-/** @param {Approval} approval @param {number} count @param {number | null} alsoAllows */
-const approveAction = (approval, count, alsoAllows) => ({
+/** Who agents can text from now on, in the middle of a sentence. @param {Recipient} to */
+const allowedView = (to) =>
+  to.kind === "person"
+    ? isolated(to.name || formatSender(to.handle))
+    : "this group";
+
+/**
+ * If it wasn't allowed although the box was checked, an earlier answer without
+ * it arrived first.
+ *
+ * @param {Recipient} to @param {boolean} isAllowed
+ */
+const allowedLine = (to, isAllowed) =>
+  element(
+    "p",
+    isAllowed
+      ? [
+          "Agents can now text ",
+          allowedView(to),
+          " without asking. You can undo this on your Mac.",
+        ]
+      : [
+          "Your earlier answer, without the box checked, went through first. So you'll still be asked about messages to ",
+          allowedView(to),
+          ".",
+        ],
+  );
+
+/** @param {Recipient} to */
+function allowNote(to) {
+  if (to.kind !== "person") {
+    return [
+      "Any agent can then text this group without your approval, even if someone new joins.",
+    ];
+  }
+  if (to.name) {
+    return [
+      "Any agent can then text ",
+      isolated(formatSender(to.handle)),
+      " without your approval.",
+    ];
+  }
+  const kind = to.handle.includes("@") ? "address" : "number";
+  return [
+    `Not in your contacts. Any agent can then text this ${kind} without your approval.`,
+  ];
+}
+
+/**
+ * Lets the user stop being asked about this recipient. Off until they tap it.
+ *
+ * @param {Recipient} to
+ */
+function allowView(to) {
+  const box = /** @type {HTMLInputElement} */ (element("input", ""));
+  box.type = "checkbox";
+  // Not after the passkey was asked for, because it signs the choice.
+  box.addEventListener("click", (event) => {
+    if (isAnswering) event.preventDefault();
+  });
+  const label = element("label", [
+    box,
+    element("span", [
+      "Don't ask me again when sending messages to ",
+      allowedView(to),
+    ]),
+  ]);
+  const note = element("p", allowNote(to), "quiet");
+  note.id = "allow-note";
+  box.setAttribute("aria-describedby", note.id);
+  return { box, view: element("div", [label, note], "allow") };
+}
+
+/**
+ * @param {Approval} approval
+ * @param {number} count
+ * @param {number | null} alsoAllows
+ * @param {{ to: Recipient, box: HTMLInputElement, challenge: BufferSource } | null} offer
+ */
+const approveAction = (approval, count, alsoAllows, offer) => ({
   label: `Approve ${countTexts(count)}`,
   act: () =>
     answering(async () => {
       const { signal } = shown;
-      const signed = await signApproval(approval, signal);
+      const challenge = offer?.box.checked ? offer.challenge : undefined;
+      const signed = await signApproval(approval, signal, challenge);
       // An older lata refuses fields it doesn't know, but never allows more.
       const answer =
         alsoAllows === null
@@ -441,11 +539,21 @@ const approveAction = (approval, count, alsoAllows) => ({
               ...signed,
               also_allows_proof: await proveTold(approval, alsoAllows),
             };
-      const outcome = await answerBatch(approval, answer, "approved", () =>
-        checkStillShown(signal),
-      );
+      const outcome = await answerBatch(approval, answer, "approved", () => {
+        checkStillShown(signal);
+        if (challenge) mayHaveAllowed = true;
+      });
+      if (challenge && outcome.kind === "refused") {
+        return "Your Mac refused this. It may not have been able to save the recipient, so uncheck the box and try again. If you paired another phone since, use that one.";
+      }
       return showOutcome(outcome, () => {
-        showProgress(approval, count).catch(() => {});
+        // What lata did, which may not be what was tapped last.
+        const isAllowed = outcome.kind === "done" && outcome.isAllowed;
+        const line =
+          offer && (isAllowed || challenge)
+            ? allowedLine(offer.to, isAllowed)
+            : null;
+        showProgress(approval, count, line).catch(() => {});
       });
     }),
 });
@@ -474,10 +582,12 @@ function senderView({ host, expiresAt, sender, history, approval }) {
   ];
 }
 
-/** @param {Batch} batch */
-function batchView(batch) {
-  const { host, expiresAt, texts, alsoAllows } = batch;
+/** @param {Batch} batch @param {BufferSource} challenge */
+function batchView(batch, challenge) {
+  const { host, expiresAt, texts, alsoAllows, offersAllow } = batch;
   const count = texts.length;
+  const to = offersAllow ? texts[0]?.to : undefined;
+  const offer = to ? { to, challenge, ...allowView(to) } : null;
   const cards = texts.map(({ to, text }, index) =>
     element("li", [
       element("p", `${index + 1} of ${count}`, "quiet"),
@@ -506,9 +616,10 @@ function batchView(batch) {
             `Approving this also allows ${alsoAllows} more ${alsoAllows === 1 ? "text" : "texts"} without asking.`,
           ),
         ]),
+    ...(offer ? [offer.view] : []),
     // Last, so that everything there is to check comes before it.
     ...actionsView([
-      approveAction(batch.approval, count, alsoAllows),
+      approveAction(batch.approval, count, alsoAllows, offer),
       cancelAction({ ...batch.approval, isSender: false }),
     ]),
     originView(host, expiresAt),
@@ -671,7 +782,7 @@ function show(kind, view) {
  * in Hindi. What is past the edge would be cut off without a sign.
  */
 const isCutOff = () =>
-  [...main.querySelectorAll(".to, .text")].some(
+  [...main.querySelectorAll(".to, .text, .allow")].some(
     ({ scrollWidth, clientWidth }) => scrollWidth > clientWidth,
   );
 
@@ -696,7 +807,9 @@ async function showBatch(link) {
   const result = await openBatch(link);
   if (result.kind === "batch" || result.kind === "sender") {
     const view =
-      result.kind === "batch" ? batchView(result) : senderView(result);
+      result.kind === "batch"
+        ? batchView(result, await allowChallenge(result.approval.id))
+        : senderView(result);
     show(result.kind, view);
     observer.observe(main);
   } else {

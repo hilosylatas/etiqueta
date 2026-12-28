@@ -34,8 +34,9 @@ test("opens what lata's own code sealed", async () => {
     approval: { host, id, key, credential },
     expiresAt,
     texts,
-    // From before lata said this, so the page must still open it.
+    // From before lata said these, so the page must still open it.
     alsoAllows: null,
+    offersAllow: false,
   });
 });
 
@@ -45,6 +46,18 @@ test("reads how many more texts approving allows", async () => {
     const { result } = await open(hash, bytes(sealed));
     assert.ok(result.kind === "batch");
     assert.equal(result.alsoAllows, also_allows);
+  }
+});
+
+test("reads whether the user can allow the recipient", async () => {
+  const group = { kind: "group", members: [], last_used: null, title: null };
+  for (const to of [person(), person(null), group]) {
+    const texts = [{ to, text: "hola" }];
+    const from = { ...content(), texts, offers_allow: true };
+    const { sealed, hash } = seal(from);
+    const { result } = await open(hash, bytes(sealed));
+    assert.ok(result.kind === "batch");
+    assert.equal(result.offersAllow, true);
   }
 });
 
@@ -148,6 +161,18 @@ test("warns if anything about the content is unexpected", async () => {
       ...good,
       also_allows,
     })),
+    // Nor allow anyone that the page couldn't name, or by confusing the two.
+    ...[false, null, 1, "true"].map((offers_allow) => ({
+      ...good,
+      offers_allow,
+    })),
+    { ...good, offers_allow: true, also_allows: 10 },
+    { ...good, offers_allow: true, texts: [...good.texts, ...good.texts] },
+    {
+      ...good,
+      offers_allow: true,
+      texts: [{ to: { kind: "missing_group" }, text: "hola" }],
+    },
   ]) {
     const { sealed, hash } = seal(wrong);
     const { result } = await open(hash, bytes(sealed));
