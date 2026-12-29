@@ -91,27 +91,27 @@ describe("in Chrome", { skip }, () => {
       [
         person("Ana Ruiz"),
         "Ana Ruiz",
-        "Any agent can then text +1 555 010 0001 without your approval.",
+        "If you check the box, any AI agent will be able to text +1 555 010 0001 without your approval.",
       ],
       [
         person(null),
         "+1 555 010 0001",
-        "Not in your contacts. Any agent can then text this number without your approval.",
+        "Not in your contacts. If you check the box, any AI agent will be able to text this number without your approval.",
       ],
       [
         person(null, "ana@example.com"),
         "ana@example.com",
-        "Not in your contacts. Any agent can then text this address without your approval.",
+        "Not in your contacts. If you check the box, any AI agent will be able to text this address without your approval.",
       ],
       [
         person(""),
         "+1 555 010 0001",
-        "Not in your contacts. Any agent can then text this number without your approval.",
+        "Not in your contacts. If you check the box, any AI agent will be able to text this number without your approval.",
       ],
       [
         group,
         "this group",
-        "Any agent can then text this group without your approval, even if someone new joins.",
+        "If you check the box, any AI agent will be able to text this group without your approval, even if someone new joins.",
       ],
     ] as const) {
       const from = content([{ to, text: "last text" }]);

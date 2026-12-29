@@ -28,8 +28,9 @@ jobs:
       - run: npm run typecheck
       # Without Chrome, the browser tests would be skipped and this would pass.
       - run: test -x "$CHROME_PATH"
-      # Without a font for Hindi, the texts that test what fits are too wide.
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-core
+      # Without fonts for Hindi and Chinese, the tests of what fits would measure
+      # other shapes than a phone shows.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk
       - run: npm test
 
   # A separate job with a new checkout, so that nothing from npm can change what

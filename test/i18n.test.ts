@@ -81,6 +81,21 @@ test("a group's name stays in quotes that it can't close", () => {
   }
 });
 
+test("follows the glossary's punctuation", () => {
+  for (const [key, text] of flatten(read("fr"))) {
+    assert.doesNotMatch(text, /'|[^\xa0][:;?!»]|«[^\xa0]/, key);
+  }
+  const mixed = /[,;:?!()]|\p{Script=Han}[a-z\d]|[a-z\d]\p{Script=Han}/iu;
+  for (const [key, text] of flatten(read("zh-Hans"))) {
+    assert.doesNotMatch(text.replaceAll(/{{\w+}}/g, "x"), mixed, key);
+  }
+  for (const [key, text] of flatten(read("es"))) {
+    const count = (mark: string) => text.split(mark).length;
+    assert.equal(count("¿"), count("?"), key);
+    assert.equal(count("¡"), count("!"), key);
+  }
+});
+
 test("each file uses only its own texts, and all of them", () => {
   const files = Object.keys(en).join("|");
   const used = globSync("site/*.js")

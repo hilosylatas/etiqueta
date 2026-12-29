@@ -186,6 +186,44 @@ describe("the language, in Chrome", { skip }, () => {
     assert.equal(await page.evaluate(LANG), "en-US");
   });
 
+  test("every language fits on a small screen", async () => {
+    for (const [language, texts] of Object.entries(TRANSLATIONS)) {
+      const batch = seal({
+        ...content([{ to: group, text: "hola" }]),
+        offers_allow: true,
+        language,
+      });
+      const more = seal({ ...content(), also_allows: 10, language });
+      const sender = seal({ ...senderContent(), language }, HOST, 3);
+      const other = seal(content());
+      const pairing = `#pair/1/${HOST}/${"a".repeat(43)}/${"b".repeat(87)}`;
+      const titles = texts.page ?? {};
+      const forOne = titles.batchTitle_one ?? titles.batchTitle_other ?? "";
+      const one = forOne.replace("{{count}}", "1");
+      for (const [hash, hilo, heading] of [
+        [batch.hash, holding(batch), one],
+        [more.hash, holding(more), one],
+        [sender.hash, holding(sender), titles.senderTitle],
+        [batch.hash, holding(other), titles.dontApproveTitle],
+        [pairing, holding(other), titles.installTitle],
+      ] as const) {
+        const page = await chrome.open(hash, hilo, { languages: language });
+        await page.heading(heading ?? "");
+        await page.resize(320);
+        await page.until("innerWidth === 320");
+        // It would be withdrawn if it didn't fit.
+        await page.heading(heading ?? "");
+        const width = "document.documentElement.scrollWidth";
+        assert.equal(
+          await page.evaluate(width),
+          320,
+          `${language}: ${heading}`,
+        );
+        assert.deepEqual(page.problems, []);
+      }
+    }
+  });
+
   /** The titles of what is there for browsers that can't run the page. */
   const failed = Object.values(TRANSLATIONS).map(
     (texts) => texts.index?.failedTitle ?? "",
