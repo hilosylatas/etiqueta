@@ -1,3 +1,4 @@
+// @ts-check
 /**
  * Finds what a browser would show as nothing, or use to reorder what is around
  * it. A person can't approve what they can't see. Emoji come first, because

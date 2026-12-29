@@ -1,3 +1,4 @@
+// @ts-check
 import { decode, encode, readBytes } from "./bytes.js";
 
 // Sends what the user chose to lata, through hilo. hilo can lose it, but can't

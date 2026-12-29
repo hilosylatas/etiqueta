@@ -5,13 +5,13 @@ import { openBatch } from "../site/batch.js";
 import { readNotification } from "../site/notification.js";
 import { formatSender, historyText } from "../site/sender.js";
 import fixture from "./fixtures/from-lata-sender.json" with { type: "json" };
-import { content, HOST, seal, senderContent } from "./helpers.ts";
+import { content, english, HOST, seal, senderContent } from "./helpers.ts";
 
 const open = (hash: string, sealed: Uint8Array) =>
   openBatch(hash, { fetch: async () => new Response(Uint8Array.from(sealed)) });
 
 test("opens a sender that lata's own code sealed, and believes its result", async (t) => {
-  const { link, title, body } = readNotification(fixture.notification);
+  const { link, title, body } = readNotification(fixture.notification, english);
   assert.equal(title, "Allow a sender?");
   // Others may see the notification.
   assert.doesNotMatch(title + body, /555/);
@@ -26,6 +26,7 @@ test("opens a sender that lata's own code sealed, and believes its result", asyn
     expiresAt: new Date(expires_at),
     sender,
     history: { direct: 3, groups: 1, lastAt: new Date(texts.last_at) },
+    language: null,
   });
   const { proof } = await makeCancel({ key });
   assert.equal(proof, fixture.cancel_proof);
@@ -92,21 +93,24 @@ test("warns if anything about a sender is unexpected", async () => {
 
 test("says how often someone wrote, and when", () => {
   const lastAt = new Date();
-  const day = lastAt.toLocaleDateString([], { dateStyle: "medium" });
-  const time = lastAt.toLocaleTimeString([], { timeStyle: "short" });
   // Also if that is today, because the screen can stay open past midnight.
-  const when = `on ${day} at ${time}`;
+  const date = lastAt.toLocaleString("en-US", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const last = `Last text: ${date}.`;
   const say = (direct: number, groups: number, at: Date | null = lastAt) =>
-    historyText({ direct, groups, lastAt: at });
-  assert.equal(say(3, 0), `Texted you 3 times, last ${when}.`);
-  assert.equal(say(1, 0), `Texted you once, ${when}.`);
-  assert.equal(say(0, 3), `Wrote 3 times in groups you're in, last ${when}.`);
-  assert.equal(
-    say(2, 1),
-    `Texted you 2 times, and wrote once in groups you're in, last ${when}.`,
-  );
-  assert.equal(say(2, 0, null), "Texted you 2 times.");
-  assert.equal(say(0, 0, null), "No texts from them on this Mac.");
+    historyText({ direct, groups, lastAt: at }, english).split("\n");
+  assert.deepEqual(say(3, 0), ["Texted you 3 times.", last]);
+  assert.deepEqual(say(1, 0), ["Texted you once.", last]);
+  assert.deepEqual(say(0, 3), ["Wrote 3 times in groups you're in.", last]);
+  assert.deepEqual(say(2, 1), [
+    "Texted you 2 times.",
+    "Wrote once in groups you're in.",
+    last,
+  ]);
+  assert.deepEqual(say(2, 0, null), ["Texted you 2 times."]);
+  assert.deepEqual(say(0, 0, null), ["No texts from them on this Mac."]);
 });
 
 test("groups the digits of a US number, and leaves the rest alone", () => {

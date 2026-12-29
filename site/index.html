@@ -11,12 +11,18 @@
     <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="style.css">
-    <script src="page.js" type="module"></script>
+    <script src="start.js" type="module"></script>
   </head>
   <body>
     <main aria-busy="true">
       <h1>Opening…</h1>
-      <p>If this doesn't change in a minute or two, your browser may be too old for this page, or have JavaScript turned off.</p>
     </main>
+    <!-- For a browser that can't run the page, so in every language at once. -->
+    <div class="failed">
+      <section lang="en">
+        <h2>This page couldn't open</h2>
+        <p>Check your connection, and that JavaScript is on. If that doesn't help, update your iPhone, because this needs iOS 17.2 or later. Until then, you can approve on your Mac.</p>
+      </section>
+    </div>
   </body>
 </html>

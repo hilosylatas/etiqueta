@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import { openBatch } from "../site/batch.js";
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
-import { content, HOST, person, seal } from "./helpers.ts";
+import { content, HOST, person, seal, senderContent } from "./helpers.ts";
 
 type Answer = () => Response | Promise<Response>;
 
@@ -37,7 +37,33 @@ test("opens what lata's own code sealed", async () => {
     // From before lata said these, so the page must still open it.
     alsoAllows: null,
     offersAllow: false,
+    language: null,
   });
+});
+
+test("reads the language, which an older lata doesn't send", async () => {
+  for (const [from, format] of [
+    [content(), 2],
+    [senderContent(), 3],
+  ] as const) {
+    const read = async (language: unknown) => {
+      const { sealed, hash } = seal({ ...from, language }, HOST, format);
+      return (await open(hash, bytes(sealed))).result;
+    };
+    for (const [sent, expected] of [
+      ["es-MX", "es-MX"],
+      // It only picks from a list, so it can be anything.
+      ["not a language", "not a language"],
+      [undefined, null],
+    ]) {
+      const result = await read(sent);
+      assert.ok(result.kind === "batch" || result.kind === "sender");
+      assert.equal(result.language, expected);
+    }
+    for (const wrong of [null, 1, ["es"]]) {
+      assert.equal((await read(wrong)).kind, "warning");
+    }
+  }
 });
 
 test("reads how many more texts approving allows", async () => {

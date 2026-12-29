@@ -7,7 +7,6 @@
     "strict": true,
     "noEmit": true,
     "allowJs": true,
-    "checkJs": true,
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "erasableSyntaxOnly": true,

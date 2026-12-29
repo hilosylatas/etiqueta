@@ -55,8 +55,14 @@ describe("in Chrome", { skip }, () => {
     const text = "last text";
     for (const [also_allows, expected] of [
       [undefined, null],
-      [1, "Approving this also allows 1 more text without asking."],
-      [10, "Approving this also allows 10 more texts without asking."],
+      [
+        1,
+        "Approving this also lets AI agents send 1 more text without asking you.",
+      ],
+      [
+        10,
+        "Approving this also lets AI agents send 10 more texts without asking you.",
+      ],
     ] as const) {
       const from = content([{ to: person(), text }]);
       const batch = seal({ ...from, also_allows });
@@ -64,7 +70,7 @@ describe("in Chrome", { skip }, () => {
       await page.heading("1 text to approve");
       const shown = await page.text();
       if (expected === null) {
-        assert.doesNotMatch(shown, /also allows/);
+        assert.doesNotMatch(shown, /also lets/);
         continue;
       }
       assert.ok(shown.indexOf(expected) > shown.indexOf(text));
@@ -253,7 +259,7 @@ describe("in Chrome", { skip }, () => {
     assert.deepEqual(
       shown.map(({ to }) => to.replaceAll(/\n+/g, "\n")),
       [
-        `${members}Last used 2026-01-02\nName, set by any member: Mom (+15550100009)`,
+        `${members}Last used Jan 2, 2026\nName, which any member can change: "Mom (+15550100009)"`,
         `${members}Never used`,
         "To: a group that no longer exists",
       ],
