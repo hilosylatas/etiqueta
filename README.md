@@ -12,6 +12,8 @@
 
 > **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone).
 
+It is in English, Spanish, French and Simplified Chinese, and uses the same language as lata on your Mac.
+
 Your iPhone needs iOS 17.2 or later. With an older one, the page only says that it can't open.
 
 ## How it works

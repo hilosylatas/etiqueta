@@ -446,7 +446,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.evaluate("void (fake.clipboard = 'something else')");
     await tap(page, "Paste");
     await page.until(
-      "document.querySelector('.status').textContent.includes('Scan the code')",
+      "document.querySelector('.status').textContent.includes('Scan the QR code')",
     );
     await page.evaluate(
       `void (fake.clipboard = ${JSON.stringify(fixture.pairing.link)})`,
@@ -650,7 +650,7 @@ describe("the app, in Chrome", { skip }, () => {
       await page.until(
         "document.querySelector('.status').textContent.includes('may have gone through')",
       );
-      assert.doesNotMatch(await page.text(), /Agents can now/);
+      assert.doesNotMatch(await page.text(), /AI agents can now/);
       await tap(page, "Approve 1 text");
       await page.heading("Sent");
       const sent = JSON.parse(answers[1] ?? "");
@@ -671,14 +671,14 @@ describe("the app, in Chrome", { skip }, () => {
       ]);
       const text = await page.text();
       const line =
-        "Agents can now text Ana Example without asking. You can undo this on your Mac.";
+        "AI agents can now text Ana Example without asking. You can undo this on your Mac.";
       assert.equal(text.includes(line), isChecked);
       assert.deepEqual(page.problems, []);
     });
   }
 
-  const CAN_NOW = "Agents can now text Ana Example without asking.";
-  const MAY_NOW = "agents may now be able to text this recipient";
+  const CAN_NOW = "AI agents can now text Ana Example without asking.";
+  const MAY_NOW = "AI agents may now be able to text this recipient";
 
   /** Shows a text whose recipient can be allowed. `replies` are to approvals. */
   async function offered(
@@ -741,7 +741,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.heading("Sent");
     const text = await page.text();
     assert.match(text, /still be asked about messages to Ana Example\./);
-    assert.doesNotMatch(text, /Agents can now/);
+    assert.doesNotMatch(text, /AI agents can now/);
   });
 
   for (const isChecked of [true, false]) {
@@ -769,7 +769,7 @@ describe("the app, in Chrome", { skip }, () => {
     await tapBox();
     await tap(page, "Approve 1 text");
     await page.heading("Sent");
-    assert.doesNotMatch(await page.text(), /Agents can now|may now/);
+    assert.doesNotMatch(await page.text(), /AI agents can now|may now/);
   });
 
   for (const isChecked of [true, false]) {
@@ -1765,14 +1765,14 @@ describe("the app, in Chrome", { skip }, () => {
 
   test("a code that stopped working isn't offered again", async () => {
     const first = await pairing([404]);
-    await first.create("didn't accept this code");
+    await first.create("didn't accept this QR code");
     await first.page.evaluate("void location.reload()");
     await first.page.heading("Pair this phone");
 
     const { page, paste, create, created } = await pairing([504, 403, 504]);
     await create("Tap again to find out");
-    await create("get a new code");
-    await tap(page, "Use a new code");
+    await create("get a new QR code");
+    await tap(page, "Use a new QR code");
     await paste();
     await create("Tap again to find out");
     // One passkey does for both codes.

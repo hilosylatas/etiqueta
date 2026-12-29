@@ -1,6 +1,9 @@
 // @ts-check
 import { createInstance } from "./i18next.js";
 import en from "./locales/en.json" with { type: "json" };
+import es from "./locales/es.json" with { type: "json" };
+import fr from "./locales/fr.json" with { type: "json" };
+import zhHans from "./locales/zh-Hans.json" with { type: "json" };
 
 // What the user reads, in their language. Each key starts with the name of the
 // file that uses it. No DOM.
@@ -11,7 +14,7 @@ import en from "./locales/en.json" with { type: "json" };
  *
  * @type {Translations}
  */
-export const TRANSLATIONS = { en };
+export const TRANSLATIONS = { en, es, fr, "zh-Hans": zhHans };
 
 /** @typedef {Record<string, Record<string, string>>} Translation */
 /** @typedef {{ en: Translation } & Record<string, Translation>} Translations */
