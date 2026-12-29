@@ -1,6 +1,8 @@
+// @ts-check
 import { sendAnswer } from "./answer.js";
 import { readLink } from "./batch.js";
 import { decode, encode } from "./bytes.js";
+import { TextError } from "./i18n.js";
 
 // Pairs this phone with lata. The secret in lata's QR code proves that this is
 // the phone in front of the Mac, and hides what it sends from hilo.
@@ -98,7 +100,7 @@ export async function createPasskey({ host }) {
   const publicKey = /** @type {AuthenticatorAttestationResponse} */ (
     response
   ).getPublicKey();
-  if (!publicKey) throw new Error("This passkey can't be used.");
+  if (!publicKey) throw new TextError("pair.badPasskey");
   return { id: encode(made.rawId), public_key: encode(publicKey) };
 }
 

@@ -28,6 +28,7 @@ import offer from "./fixtures/from-lata-allow.json" with { type: "json" };
 import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
 import {
   content,
+  english,
   HOST,
   isQuestion,
   person,
@@ -68,7 +69,7 @@ const lataPairing = readPairing(fixture.pairing.link);
 assert.ok(lataPairing);
 
 test("opens what lata sends to a paired phone", async () => {
-  const { link, title } = readNotification(fixture.notification);
+  const { link, title } = readNotification(fixture.notification, english);
   assert.equal(title, "3 texts to approve");
   assert.ok(link);
   assert.equal(link.at, fixture.notification.at);
@@ -86,7 +87,7 @@ test("opens what lata sends to a paired phone", async () => {
 });
 
 test("reads lata's offer to allow the recipient, and signs what it expects", async () => {
-  const { link } = readNotification(offer.notification);
+  const { link } = readNotification(offer.notification, english);
   assert.ok(link);
   const sealed = Buffer.from(offer.sealed, "base64");
   const result = await openBatch(link.hash, {
@@ -130,13 +131,13 @@ test("warns if lata doesn't say which passkey to use", async () => {
 });
 
 test("always has something to show for a notification", () => {
-  const working = readNotification({ test: true, host: HOST });
+  const working = readNotification({ test: true, host: HOST }, english);
   assert.equal(working.link, null);
   assert.equal(working.host, HOST);
-  assert.equal(readNotification({ test: true }).host, null);
+  assert.equal(readNotification({ test: true }, english).host, null);
   const good = fixture.notification;
   assert.equal(
-    readNotification({ ...good, count: 1 }).title,
+    readNotification({ ...good, count: 1 }, english).title,
     "1 text to approve",
   );
   for (const bad of [
@@ -149,7 +150,7 @@ test("always has something to show for a notification", () => {
     { ...good, count: "<b>" },
     { ...good, at: undefined },
   ]) {
-    const { title, body, link } = readNotification(bad);
+    const { title, body, link } = readNotification(bad, english);
     assert.equal(link, null);
     assert.ok(title && body);
     assert.doesNotMatch(title, /<b>/);
@@ -296,27 +297,27 @@ test("says plainly how sending went", () => {
     ...changes,
   });
   assert.equal(
-    progressText(progress({ sent: 1, waiting: 1 })),
+    progressText(progress({ sent: 1, waiting: 1 }), english),
     "Sending. 1 of 2 sent.",
   );
   assert.equal(
-    progressText(progress({ failed: 1, waiting: 2, is_paused: true })),
-    "Paused. 0 of 3 sent. 1 didn't go out. Check your Mac.",
+    progressText(progress({ failed: 1, waiting: 2, is_paused: true }), english),
+    "Paused. 0 of 3 sent.\n1 didn't go out.\nCheck your Mac.",
   );
   for (const [changes, title, text] of [
     [{ sent: 1 }, "Sent", "The text was sent from your Mac."],
-    [{ sent: 2 }, "Sent", "Both texts were sent from your Mac."],
+    [{ sent: 2 }, "Sent", "All 2 texts were sent from your Mac."],
     [{ sent: 3 }, "Sent", "All 3 texts were sent from your Mac."],
     [
       { sent: 1, failed: 1 },
       "Not everything was sent",
-      "1 of 2 sent. 1 didn't go out.",
+      "1 of 2 sent.\n1 didn't go out.",
     ],
-    [{ failed: 2 }, "Not sent", "0 of 2 sent. 2 didn't go out."],
+    [{ failed: 2 }, "Not sent", "0 of 2 sent.\n2 didn't go out."],
   ] as const) {
-    assert.deepEqual(finalText(progress(changes)), { title, text });
+    assert.deepEqual(finalText(progress(changes), english), { title, text });
   }
-  const { title, text } = finalText(progress({ unclear: 1 }));
+  const { title, text } = finalText(progress({ unclear: 1 }), english);
   // "Not sent" could have the user send it twice.
   assert.equal(title, "Check your Mac");
   assert.match(text, /can't tell .* check there before sending again/);
@@ -613,7 +614,7 @@ describe("the app, in Chrome", { skip }, () => {
     await comeBack(page);
     await page.heading("1 text to approve");
     const text = await page.text();
-    const note = text.indexOf("also allows 10 more texts without asking.");
+    const note = text.indexOf("also lets AI agents send 10 more texts");
     assert.ok(note > text.indexOf("hola"));
     assert.ok(text.indexOf("Approve 1 text") > note);
     // lata allows more only with this proof that the user was told.
@@ -1148,7 +1149,7 @@ describe("the app, in Chrome", { skip }, () => {
     await app.says("Sending. 1 of 2 sent.");
     app.setProgress({ sent: 2 });
     await page.heading("Sent");
-    assert.match(await page.text(), /Both texts were sent from your Mac/);
+    assert.match(await page.text(), /All 2 texts were sent from your Mac/);
     assert.deepEqual(await stored(), before);
     const asked = app.asked();
     await pause();
@@ -1432,7 +1433,7 @@ describe("the app, in Chrome", { skip }, () => {
       [
         { sent: 1, failed: 1, waiting: 1 },
         "Approved",
-        "1 of 3 sent. 1 didn't go out.",
+        "1 of 3 sent.\n1 didn't go out.",
       ],
       [
         { sent: 1, failed: 1, unclear: 1 },

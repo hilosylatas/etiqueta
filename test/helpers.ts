@@ -5,9 +5,32 @@ import {
   randomBytes,
 } from "node:crypto";
 import type { Recipient, Text } from "../site/batch.js";
+import { createTexts, type Translation } from "../site/i18n.js";
+import en from "../site/locales/en.json" with { type: "json" };
 import type { Progress } from "../site/progress.js";
 
 export const HOST = "mac.example.com";
+
+export const english = createTexts(["en-US"]);
+
+/**
+ * Stands in for a translation, whichever ones there are: the English text in
+ * marks, so that a test can tell what isn't translated. For a language with the
+ * plural forms of Spanish.
+ */
+export const marked: Translation = Object.fromEntries(
+  Object.entries(en).map(([file, entries]) => [
+    file,
+    Object.fromEntries(
+      Object.entries(entries).flatMap(([key, text]) => {
+        const entry = [key, `«${text}»`];
+        return key.endsWith("_other")
+          ? [entry, [key.replace(/other$/, "many"), `«${text}»`]]
+          : [entry];
+      }),
+    ),
+  ]),
+);
 
 export const person = (
   name: string | null = "Ana Example",

@@ -1,5 +1,8 @@
+// @ts-check
 import { hmac, isSigned, post, readReply } from "./answer.js";
 import { encode } from "./bytes.js";
+
+/** @import { Texts } from "./i18n.js" */
 
 // Asks lata how sending goes, while the user looks at the batch they approved.
 // Nothing of this is kept: lata has the record, and the user's agent can ask it.
@@ -60,40 +63,55 @@ export async function askProgress(batch, options = {}) {
 const total = ({ sent, failed, unclear, waiting }) =>
   sent + failed + unclear + waiting;
 
-/** @param {Progress} progress */
-function problems({ failed, unclear }) {
-  const parts = [];
-  if (failed > 0) parts.push(` ${failed} didn't go out.`);
-  if (unclear > 0) {
-    parts.push(
-      ` Your Mac can't tell whether ${unclear} went out, so check there before sending again.`,
-    );
-  }
-  return parts.join("");
+/** @param {Progress} progress @param {Texts} texts */
+function problems({ failed, unclear }, { t }) {
+  const lines = [];
+  if (failed > 0) lines.push(t("progress.failed", { count: failed }));
+  if (unclear > 0) lines.push(t("progress.unclear", { count: unclear }));
+  return lines;
 }
 
-/** While some still wait. @param {Progress} progress */
-export function progressText(progress) {
-  const count = `${progress.sent} of ${total(progress)} sent.`;
-  return progress.is_paused
-    ? `Paused. ${count}${problems(progress)} Check your Mac.`
-    : `Sending. ${count}${problems(progress)}`;
+/**
+ * While some still wait. A sentence on each line.
+ *
+ * @param {Progress} progress
+ * @param {Texts} texts
+ */
+export function progressText(progress, texts) {
+  const { t } = texts;
+  const counts = { sent: progress.sent, total: total(progress) };
+  const lines = progress.is_paused
+    ? [
+        t("progress.paused", counts),
+        ...problems(progress, texts),
+        t("progress.checkMac"),
+      ]
+    : [t("progress.sending", counts), ...problems(progress, texts)];
+  return lines.join("\n");
 }
 
-/** @param {Progress} progress @returns {{ title: string, text: string }} */
-export function finalText(progress) {
+/**
+ * @param {Progress} progress
+ * @param {Texts} texts
+ * @returns {{ title: string, text: string }}
+ */
+export function finalText(progress, texts) {
+  const { t } = texts;
   const { sent } = progress;
   const all = total(progress);
   if (sent === all) {
-    const texts =
-      ["The text was", "Both texts were"][all - 1] ?? `All ${all} texts were`;
-    return { title: "Sent", text: `${texts} sent from your Mac.` };
+    return {
+      title: t("progress.sentTitle"),
+      text: t("progress.allSent", { count: all }),
+    };
   }
   const isUnclear = progress.unclear > 0;
-  const title = sent > 0 ? "Not everything was sent" : "Not sent";
+  const title =
+    sent > 0 ? t("progress.notAllSentTitle") : t("progress.notSentTitle");
+  const count = t("progress.sentCount", { sent, total: all });
   return {
     // "Not sent" could lead the user to have a text sent twice.
-    title: isUnclear ? "Check your Mac" : title,
-    text: `${sent} of ${all} sent.${problems(progress)}`,
+    title: isUnclear ? t("progress.checkMacTitle") : title,
+    text: [count, ...problems(progress, texts)].join("\n"),
   };
 }

@@ -12,6 +12,8 @@
 
 > **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone).
 
+Your iPhone needs iOS 17.2 or later. With an older one, the page only says that it can't open.
+
 ## How it works
 
 ```mermaid
@@ -52,10 +54,10 @@ https://e.hilosylatas.dev/#<format>/<your hilo>/<hash of the encrypted texts>/<k
 - **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
 - **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch, and you can't approve it there.
 - **In a browser, the page stores nothing,** but a link that you open there stays in your browser's history.
-- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, and the hostname of your hilo, also before it knows that pairing worked.
+- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, the hostname of your hilo, also before it knows that pairing worked, and the language that lata used last.
 - hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
 - The page's host and your hilo's relay can see your IP address.
-- The page has no dependencies, and loads nothing from other sites. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page, so the page refuses to show anything inside a frame, and lata refuses a signature made in one.
+- The page loads nothing from other sites. Its only dependency is a copy of [i18next](https://www.i18next.com), for texts in different languages. A test checks that it is exactly the one from npm. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page, so the page refuses to show anything inside a frame, and lata refuses a signature made in one.
 
 ## Host your own copy
 
@@ -70,6 +72,7 @@ npm ci
 npm test
 npm run preview   # opens the page in Chrome with made-up texts
 npm run preview -- sender   # the same, with a sender to allow
+npm run translations -- en   # lists what the page says, for translators
 ```
 
 If you're using a coding agent, it should read [AGENTS.md](AGENTS.md).

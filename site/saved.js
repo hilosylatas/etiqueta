@@ -1,6 +1,7 @@
+// @ts-check
 // What the app on a paired phone keeps: the latest batch it was notified about,
-// so that it can show it however the app is opened, and which hilo it is paired
-// through. A page in a browser keeps nothing.
+// so that it can show it however the app is opened, which hilo it is paired
+// through, and the language. A page in a browser keeps nothing.
 
 /**
  * @template T
@@ -118,6 +119,19 @@ export async function confirmHost(host) {
   });
   return isNew;
 }
+
+/**
+ * The language that lata used last, for what the app says before it has a
+ * request. Only the worker saves it.
+ *
+ * @returns {Promise<string | null>}
+ */
+export const savedLanguage = async () =>
+  (await withStore("readonly", (store) => store.get("language"))) ?? null;
+
+/** @param {string} language */
+export const saveLanguage = (language) =>
+  withStore("readwrite", (store) => store.put(language, "language"));
 
 /** A test that arrived long ago isn't news. */
 const TEST_MS = 60 * 60 * 1000;

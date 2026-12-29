@@ -1,3 +1,4 @@
+// @ts-check
 import { decode, encode, readBytes, TooLong } from "./bytes.js";
 
 // Gets what is waiting from the user's hilo, and opens it: a batch of texts, or a
@@ -11,10 +12,10 @@ import { decode, encode, readBytes, TooLong } from "./bytes.js";
  * @typedef {{ to: Recipient, text: string }} Text
  * @typedef {{ host: string, id: string, key: string, isSender: boolean }} Link
  * @typedef {{ host: string, id: string, key: string, credential: string }} Approval What it takes to answer here, with the passkey that lata expects.
- * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null, offersAllow: boolean }} Content How many more texts approving allows, or null if only these. And whether the user can choose to allow the recipient from now on.
+ * @typedef {{ expiresAt: Date, texts: Text[], alsoAllows: number | null, offersAllow: boolean, language: string | null }} Content How many more texts approving allows, or null if only these. Whether the user can choose to allow the recipient from now on. And the language that lata uses, or null if it is too old to say.
  * @typedef {{ kind: "batch", host: string } & Content & { approval: Approval }} Batch
  * @typedef {{ direct: number, groups: number, lastAt: Date | null }} History How many texts someone sent the user, and to groups that the user is in.
- * @typedef {{ expiresAt: Date, sender: string, history: History }} SenderContent
+ * @typedef {{ expiresAt: Date, sender: string, history: History, language: string | null }} SenderContent
  * @typedef {{ kind: "sender", host: string } & SenderContent & { approval: Approval }} SenderRequest
  * @typedef {{ kind: "gone" | "try_again" | "warning" | "update" | "bad_link" }} Problem
  */
@@ -139,7 +140,7 @@ function readCredential({ credential }) {
  * @returns {Content}
  */
 function readContent(content) {
-  const { expires_at, texts, also_allows, offers_allow } = content;
+  const { expires_at, texts, also_allows, offers_allow, language } = content;
   const expiresAt = new Date(expires_at);
   const isValid =
     typeof expires_at === "string" &&
@@ -151,15 +152,20 @@ function readContent(content) {
     ) &&
     // lata leaves it out if approving allows only these texts.
     (also_allows === undefined || isAllowance(also_allows)) &&
-    (offers_allow === undefined || isOffer(content));
+    (offers_allow === undefined || isOffer(content)) &&
+    isLanguage(language);
   if (!isValid) throw new Mismatch();
   return {
     expiresAt,
     texts: texts.map(({ to, text }) => ({ to, text })),
     alsoAllows: also_allows ?? null,
     offersAllow: offers_allow ?? false,
+    language: language ?? null,
   };
 }
+
+/** An older lata leaves it out. @param {any} value */
+const isLanguage = (value) => value === undefined || typeof value === "string";
 
 /** @param {any} value */
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -174,7 +180,7 @@ const isDate = (value) =>
  * @param {any} content
  * @returns {SenderContent}
  */
-function readSender({ kind, expires_at, sender, texts }) {
+function readSender({ kind, expires_at, sender, texts, language }) {
   const isValid =
     kind === "sender" &&
     isDate(expires_at) &&
@@ -182,7 +188,8 @@ function readSender({ kind, expires_at, sender, texts }) {
     SENDER.test(sender) &&
     isCount(texts?.direct) &&
     isCount(texts.groups) &&
-    (texts.last_at === null || isDate(texts.last_at));
+    (texts.last_at === null || isDate(texts.last_at)) &&
+    isLanguage(language);
   if (!isValid) throw new Mismatch();
   const { direct, groups, last_at } = texts;
   const lastAt = last_at === null ? null : new Date(last_at);
@@ -190,6 +197,7 @@ function readSender({ kind, expires_at, sender, texts }) {
     expiresAt: new Date(expires_at),
     sender,
     history: { direct, groups, lastAt },
+    language: language ?? null,
   };
 }
 

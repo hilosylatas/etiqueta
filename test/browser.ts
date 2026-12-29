@@ -20,7 +20,9 @@ const TYPES: Record<string, string> = {
   png: "image/png",
   svg: "image/svg+xml",
 };
-const published = new Set(readdirSync(SITE));
+const published = new Set(
+  readdirSync(SITE, { recursive: true, encoding: "utf8" }),
+);
 
 const chromePath =
   process.env.CHROME_PATH ??
@@ -53,6 +55,7 @@ export async function launch(options: { headless: boolean }) {
       "--disable-background-timer-throttling",
       "--disable-backgrounding-occluded-windows",
       "--disable-renderer-backgrounding",
+      "--lang=en-US",
       "--no-first-run",
       "--no-default-browser-check",
       "about:blank",
@@ -92,6 +95,8 @@ export async function launch(options: { headless: boolean }) {
     for (const { reject } of waiting.values()) reject(new Error("Closed"));
   });
 
+  const { userAgent } = await call("Browser.getVersion");
+
   const open = async (
     hash: string,
     hilo: Hilo,
@@ -101,6 +106,12 @@ export async function launch(options: { headless: boolean }) {
       before?: string;
       /** Can create and use passkeys, without asking anyone. */
       passkeys?: boolean;
+      /** The browser's languages, with commas between them. */
+      languages?: string;
+      /** Takes the place of files in the site. Null fails to load. */
+      files?: Record<string, string | null | Promise<string>>;
+      /** Turns JavaScript off in the page. */
+      noScripts?: boolean;
     } = {},
   ) => {
     // The app keeps things, so each one needs storage of its own. Other pages
@@ -140,6 +151,11 @@ export async function launch(options: { headless: boolean }) {
       if (url.href.startsWith(PAGE)) {
         const name = url.pathname.slice(1) || "index.html";
         const type = TYPES[name.split(".").at(-1) ?? ""];
+        const replaced = await options.files?.[name];
+        if (replaced === null) return fail("ConnectionFailed");
+        if (type && replaced !== undefined) {
+          return respond(200, type, Buffer.from(replaced));
+        }
         if (type && published.has(name)) {
           return respond(200, type, await readFile(new URL(name, SITE)));
         }
@@ -193,6 +209,13 @@ export async function launch(options: { headless: boolean }) {
         mobile: true,
       });
     await resize(390);
+    await send("Emulation.setUserAgentOverride", {
+      userAgent,
+      acceptLanguage: options.languages ?? "en-US",
+    });
+    if (options.noScripts) {
+      await send("Emulation.setScriptExecutionDisabled", { value: true });
+    }
     await send("Emulation.setEmulatedMedia", {
       features: [
         {

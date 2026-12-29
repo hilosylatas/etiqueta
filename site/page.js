@@ -1,3 +1,4 @@
+// @ts-check
 import {
   allowChallenge,
   answerBatch,
@@ -6,6 +7,7 @@ import {
   signApproval,
 } from "./answer.js";
 import { openBatch, readLink } from "./batch.js";
+import { createTexts, TextError } from "./i18n.js";
 import { createPasskey, readPairing, sendPairing, subscribe } from "./pair.js";
 import { askProgress, finalText, progressText } from "./progress.js";
 import {
@@ -17,15 +19,33 @@ import {
   hasTest,
   latestLink,
   pairedHost,
+  savedLanguage,
   saveUnconfirmedHost,
   unconfirmedHost,
 } from "./saved.js";
-import { ALLOWING, formatSender, historyText } from "./sender.js";
+import { formatSender, historyText } from "./sender.js";
 import { makeVisible } from "./visible.js";
 
 /** @import { Outcome } from "./answer.js" */
 /** @import { Approval, Batch, Person, Problem, Recipient, SenderRequest } from "./batch.js" */
+/** @import { Key, Texts } from "./i18n.js" */
 /** @import { Pairing } from "./pair.js" */
+
+/** The languages to use, the preferred one first. */
+let preferred = [...navigator.languages];
+/** What the page says, in one of them. */
+let texts = createTexts(preferred);
+/** @type {Texts["t"]} */
+const t = (key, values) => texts.t(key, values);
+/** @param {Key} key @param {Record<string, Node | string | number>} values */
+const sentence = (key, values) => texts.sentence(key, values);
+
+/** Only before something is shown, so that it is never in two languages. @param {string | null} language */
+function prefer(language) {
+  if (!language) return;
+  preferred = [language, ...preferred];
+  texts = createTexts(preferred);
+}
 
 /**
  * Text is only ever added as text, never as HTML.
@@ -57,7 +77,7 @@ function hiddenView(number) {
   const mark = element("mark", number);
   // A plain mark can't have a label.
   mark.setAttribute("role", "img");
-  mark.setAttribute("aria-label", `hidden character ${number}`);
+  mark.setAttribute("aria-label", t("page.hiddenCharacter", { number }));
   return mark;
 }
 
@@ -72,33 +92,64 @@ const isolated = (text) => element("bdi", visible(text));
 /** @param {Person} person */
 const personView = ({ name, handle }) =>
   name
-    ? [isolated(name), " (", isolated(handle), ")"]
-    : [isolated(handle), " (not in Contacts)"];
+    ? sentence("page.person", {
+        name: isolated(name),
+        handle: isolated(handle),
+      })
+    : sentence("page.unknownPerson", { handle: isolated(handle) });
+
+/** The same, for a text to only them. @param {Person} person */
+const toPersonView = ({ name, handle }) =>
+  name
+    ? sentence("page.toPerson", {
+        name: isolated(name),
+        handle: isolated(handle),
+      })
+    : sentence("page.toUnknown", { handle: isolated(handle) });
+
+/**
+ * lata sends only a day, which would be the one before in some time zones.
+ *
+ * @param {string} day
+ */
+function formatDay(day) {
+  const date = new Date(day);
+  if (Number.isNaN(date.getTime())) return day;
+  return date.toLocaleDateString(texts.language, {
+    dateStyle: "medium",
+    timeZone: "UTC",
+  });
+}
 
 /** @param {Recipient} to */
 function recipientView(to) {
-  if (to.kind === "person")
-    return element("div", ["To: ", ...personView(to)], "to");
+  if (to.kind === "person") return element("div", toPersonView(to), "to");
   if (to.kind === "missing_group") {
-    return element("div", "To: a group that no longer exists", "to");
+    return element("div", t("page.toMissingGroup"), "to");
   }
   const { members, last_used, title } = to;
   const view = [
-    element("p", `To: a group of ${members.length}`),
+    element("p", t("page.toGroup", { count: members.length })),
     element(
       "ul",
       members.map((member) => element("li", personView(member))),
     ),
     element(
       "p",
-      last_used ? ["Last used ", isolated(last_used)] : "Never used",
+      last_used
+        ? sentence("page.lastUsed", { date: isolated(formatDay(last_used)) })
+        : t("page.neverUsed"),
       "quiet",
     ),
   ];
   // Last, so that it can't pass for a member.
   if (title) {
     view.push(
-      element("p", ["Name, set by any member: ", isolated(title)], "quiet"),
+      element(
+        "p",
+        sentence("page.groupName", { title: isolated(title) }),
+        "quiet",
+      ),
     );
   }
   return element("div", view, "to");
@@ -144,7 +195,7 @@ function actionsView(actions) {
     button.addEventListener("click", async () => {
       if (isWorking) return;
       setWorking(true);
-      status.textContent = "Working…";
+      status.textContent = t("page.working");
       try {
         status.textContent = (await act()) ?? "";
       } catch (error) {
@@ -159,14 +210,13 @@ function actionsView(actions) {
 
 /** @param {unknown} error */
 function problemWith(error) {
+  if (error instanceof TextError) return t(error.key);
+  // The browser wrote the message, so it can be in another language.
   const { name, message } = /** @type {Error} */ (error);
   return name === "NotAllowedError"
-    ? "That was cancelled, or isn't allowed on this phone."
-    : `That didn't work: ${message}`;
+    ? t("page.notAllowed")
+    : t("page.notWorked", { message });
 }
-
-/** @param {number} count */
-const countTexts = (count) => (count === 1 ? "1 text" : `${count} texts`);
 
 /** Whether an earlier answer about what is shown may have reached lata. */
 let mayHaveArrived = false;
@@ -177,12 +227,10 @@ let mayHaveAllowed = false;
 function showOutcome(outcome, showDone) {
   if (outcome.kind === "unknown") mayHaveArrived = true;
   if (outcome.kind === "unknown" || outcome.kind === "try_again") {
-    return mayHaveArrived
-      ? "Your answer may have gone through, but no reply came back. Tap again to find out, or check on your Mac. Until you know, don't have your agent send or ask for this again."
-      : "Your Mac is busy or not connected, so this didn't go through. Try again in a minute.";
+    return mayHaveArrived ? t("page.mayHaveArrived") : t("page.busy");
   }
   if (outcome.kind === "refused") {
-    return "Your Mac refused this. If you paired another phone since, use that one, or approve on your Mac.";
+    return t("page.refused");
   }
   // Even forgetting would create the storage, in a browser.
   if (isInstalled) forgetLink(currentLink).catch(() => {});
@@ -190,10 +238,7 @@ function showOutcome(outcome, showDone) {
   const view = problemView(mayHaveArrived ? "answered" : "gone");
   if (mayHaveAllowed) {
     view.push(
-      element(
-        "p",
-        "You also checked the box, so agents may now be able to text this recipient without asking. To find out, run this in the lata folder on your Mac:",
-      ),
+      element("p", t("page.mayBeAllowed")),
       element("p", "npm run recipients -- list", "code"),
     );
   }
@@ -231,8 +276,8 @@ async function showProgress(approval, count, line) {
   ) => {
     if (where.textContent !== text) where.textContent = text;
   };
-  say(heading, "Approved");
-  say(facts, `Your Mac is sending ${countTexts(count)}, one at a time.`);
+  say(heading, t("page.approvedTitle"));
+  say(facts, t("page.sending", { count }));
   // Always, because the app can't know whether this will ever change. In a
   // browser, the user can close the page.
   const done = isInstalled ? [doneView()] : [];
@@ -250,7 +295,7 @@ async function showProgress(approval, count, line) {
       lost += 1;
       if (lost >= MAX_LOST) {
         const isOld = reply === "unsupported" && waiting === null;
-        say(note, isOld ? NOTES.old : NOTES[reply]);
+        say(note, t(isOld ? NOTES.old : NOTES[reply]));
       }
     } else if (reply) {
       const now = performance.now();
@@ -263,16 +308,18 @@ async function showProgress(approval, count, line) {
       lost = 0;
       const { title, text } =
         reply.waiting === 0
-          ? finalText(reply)
+          ? finalText(reply, texts)
           : {
-              title: reply.is_paused ? "Paused" : "Approved",
-              text: progressText(reply),
+              title: reply.is_paused
+                ? t("progress.pausedTitle")
+                : t("page.approvedTitle"),
+              text: progressText(reply, texts),
             };
       const isStuck = reply.waiting > 0 && now - changedAt > STUCK_MS;
       if (facts.textContent !== text) isUnread = true;
       say(heading, title);
       say(facts, text);
-      say(note, isStuck ? NOTES.stuck : "");
+      say(note, isStuck ? t(NOTES.stuck) : "");
       waiting = reply.waiting;
       if (reply.sent === count) {
         // Only this moves on by itself, once the user has seen it. Otherwise
@@ -285,23 +332,21 @@ async function showProgress(approval, count, line) {
   }
 }
 
-const OUT_OF_DATE =
-  "Your Mac isn't answering now, so this may be out of date. This keeps trying.";
+/** @satisfies {Record<string, Key>} */
 const NOTES = {
-  no_reply: OUT_OF_DATE,
+  no_reply: "page.noteOutOfDate",
   // Something else may have answered while hilo restarts. If lata never said
   // anything, hilo or lata may really be older.
-  unsupported: OUT_OF_DATE,
-  old: "Your Mac can't tell this phone how sending goes. If that doesn't change, update hilo and lata.",
-  gone: "Your Mac has nothing more to say about these texts. To find out how it went, check there or ask your agent.",
-  stuck:
-    "Nothing has changed for a few minutes. Your Mac may be sending other texts first. If not, check that lata is running there.",
+  unsupported: "page.noteOutOfDate",
+  old: "page.noteOld",
+  gone: "page.noteGone",
+  stuck: "page.noteStuck",
 };
 
 /** Only closes the screen. Sending goes on. */
 function doneView() {
   const action = {
-    label: "Done",
+    label: t("page.done"),
     className: "secondary",
     act: async () => reload(),
   };
@@ -341,12 +386,9 @@ function offerNewer() {
   announceNewer();
   if (main.querySelector(".newer")) return;
   const action = {
-    label: "Show the newer request",
+    label: t("page.showNewer"),
     // Otherwise the user could miss that their answer may have gone through.
-    act: async () =>
-      isAnswering
-        ? "Wait until you know what became of your answer."
-        : reload(),
+    act: async () => (isAnswering ? t("page.waitForAnswer") : reload()),
   };
   main.append(element("div", actionsView([action]), "newer"));
 }
@@ -358,7 +400,7 @@ function offerNewer() {
 function announceNewer() {
   // Setting it again could repeat it.
   if (document.hidden || notice.textContent) return;
-  notice.textContent = "A newer request is waiting.";
+  notice.textContent = t("page.newerWaiting");
 }
 
 /**
@@ -385,7 +427,7 @@ async function answering(act) {
  * @param {{ to: Recipient, box: HTMLInputElement } | null} offer
  */
 const cancelAction = (link, offer = null) => ({
-  label: link.isSender ? "Don't allow" : "Cancel",
+  label: link.isSender ? t("page.dontAllow") : t("page.cancel"),
   className: "secondary",
   act: () =>
     answering(async () => {
@@ -403,29 +445,25 @@ const cancelAction = (link, offer = null) => ({
           "done",
           link.isSender
             ? [
-                element("h1", "Not allowed"),
-                element(
-                  "p",
-                  "Agents still can't read this sender's texts, and can't ask you again for a day.",
-                ),
+                element("h1", t("page.notAllowedSenderTitle")),
+                element("p", t("page.notAllowedSender")),
               ]
             : [
-                element("h1", "Cancelled"),
-                element(
-                  "p",
-                  to
-                    ? [
-                        `${countTexts(count)} won't be sent and you will still need to confirm before sending messages to `,
-                        allowedView(to),
-                        ".",
-                      ]
-                    : `${countTexts(count)} won't be sent.`,
-                ),
+                element("h1", t("page.cancelledTitle")),
+                element("p", cancelledText(count, to)),
               ],
         ),
       );
     }),
 });
+
+/** @param {number} count @param {Recipient | null} to Whom the user will still be asked about, if they checked the box. */
+function cancelledText(count, to) {
+  if (!to) return t("page.cancelledText", { count });
+  return to.kind === "person"
+    ? sentence("page.cancelledAskPerson", { count, name: shortName(to) })
+    : t("page.cancelledAskGroup", { count });
+}
 
 /** Runs just before an approval goes out. @param {AbortSignal} signal */
 function checkStillShown(signal) {
@@ -438,7 +476,7 @@ function checkStillShown(signal) {
 
 /** @param {Approval} approval @param {string} sender */
 const allowAction = (approval, sender) => ({
-  label: "Allow",
+  label: t("page.allow"),
   act: () =>
     answering(async () => {
       const { signal } = shown;
@@ -448,22 +486,20 @@ const allowAction = (approval, sender) => ({
       );
       return showOutcome(outcome, () =>
         show("done", [
-          element("h1", "Allowed"),
-          element("p", [
-            "Agents can now read texts from ",
-            isolated(formatSender(sender)),
-            ". You can undo this on your Mac.",
-          ]),
+          element("h1", t("page.allowedSenderTitle")),
+          element(
+            "p",
+            sentence("page.allowedSender", {
+              sender: isolated(formatSender(sender)),
+            }),
+          ),
         ]),
       );
     }),
 });
 
-/** Who agents can text from now on, in the middle of a sentence. @param {Recipient} to */
-const allowedView = (to) =>
-  to.kind === "person"
-    ? isolated(to.name || formatSender(to.handle))
-    : "this group";
+/** Someone in the middle of a sentence. @param {Person} person */
+const shortName = ({ name, handle }) => isolated(name || formatSender(handle));
 
 /**
  * If it wasn't allowed although the box was checked, an earlier answer without
@@ -471,40 +507,28 @@ const allowedView = (to) =>
  *
  * @param {Recipient} to @param {boolean} isAllowed
  */
-const allowedLine = (to, isAllowed) =>
-  element(
+function allowedLine(to, isAllowed) {
+  if (to.kind === "person") {
+    const key = isAllowed ? "page.allowedPerson" : "page.stillAskedPerson";
+    return element("p", sentence(key, { name: shortName(to) }));
+  }
+  return element(
     "p",
-    isAllowed
-      ? [
-          "Agents can now text ",
-          allowedView(to),
-          " without asking. You can undo this on your Mac.",
-        ]
-      : [
-          "Your earlier answer, without the box checked, went through first. So you'll still be asked about messages to ",
-          allowedView(to),
-          ".",
-        ],
+    t(isAllowed ? "page.allowedGroup" : "page.stillAskedGroup"),
   );
+}
 
 /** @param {Recipient} to */
 function allowNote(to) {
-  if (to.kind !== "person") {
-    return [
-      "Any agent can then text this group without your approval, even if someone new joins.",
-    ];
-  }
+  if (to.kind !== "person") return t("page.allowGroupNote");
   if (to.name) {
-    return [
-      "Any agent can then text ",
-      isolated(formatSender(to.handle)),
-      " without your approval.",
-    ];
+    return sentence("page.allowPersonNote", {
+      handle: isolated(formatSender(to.handle)),
+    });
   }
-  const kind = to.handle.includes("@") ? "address" : "number";
-  return [
-    `Not in your contacts. Any agent can then text this ${kind} without your approval.`,
-  ];
+  return to.handle.includes("@")
+    ? t("page.allowUnknownAddressNote")
+    : t("page.allowUnknownNumberNote");
 }
 
 /**
@@ -521,10 +545,12 @@ function allowView(to) {
   });
   const label = element("label", [
     box,
-    element("span", [
-      "Don't ask me again when sending messages to ",
-      allowedView(to),
-    ]),
+    element(
+      "span",
+      to.kind === "person"
+        ? sentence("page.allowPerson", { name: shortName(to) })
+        : t("page.allowGroup"),
+    ),
   ]);
   const note = element("p", allowNote(to), "quiet");
   note.id = "allow-note";
@@ -539,7 +565,7 @@ function allowView(to) {
  * @param {{ to: Recipient, box: HTMLInputElement, challenge: BufferSource } | null} offer
  */
 const approveAction = (approval, count, alsoAllows, offer) => ({
-  label: `Approve ${countTexts(count)}`,
+  label: t("page.approve", { count }),
   act: () =>
     answering(async () => {
       const { signal } = shown;
@@ -558,7 +584,7 @@ const approveAction = (approval, count, alsoAllows, offer) => ({
         if (challenge) mayHaveAllowed = true;
       });
       if (challenge && outcome.kind === "refused") {
-        return "Your Mac refused this. It may not have been able to save the recipient, so uncheck the box and try again. If you paired another phone since, use that one.";
+        return t("page.refusedRecipient");
       }
       return showOutcome(outcome, () => {
         // What lata did, which may not be what was tapped last.
@@ -574,20 +600,24 @@ const approveAction = (approval, count, alsoAllows, offer) => ({
 
 /** @param {string} host @param {Date} expiresAt */
 function originView(host, expiresAt) {
-  const expiry = expiresAt.toLocaleString([], {
+  const date = expiresAt.toLocaleString(texts.language, {
     dateStyle: "medium",
     timeStyle: "short",
   });
-  return element("p", `From ${host}. Expires ${expiry}.`, "quiet");
+  return element("p", t("page.origin", { host, date }), "quiet");
 }
 
 /** @param {SenderRequest} request */
 function senderView({ host, expiresAt, sender, history, approval }) {
   return [
-    element("h1", "Allow this sender?"),
+    element("h1", t("page.senderTitle")),
     element("div", [isolated(formatSender(sender))], "to who"),
-    element("p", `Not in your contacts. ${historyText(history)}`),
-    element("p", ALLOWING),
+    element(
+      "p",
+      `${t("page.notInContacts")}\n${historyText(history, texts)}`,
+      "lines",
+    ),
+    element("p", t("sender.allowing")),
     ...actionsView([
       allowAction(approval, sender),
       cancelAction({ ...approval, isSender: true }),
@@ -598,13 +628,17 @@ function senderView({ host, expiresAt, sender, history, approval }) {
 
 /** @param {Batch} batch @param {BufferSource} challenge */
 function batchView(batch, challenge) {
-  const { host, expiresAt, texts, alsoAllows, offersAllow } = batch;
-  const count = texts.length;
-  const to = offersAllow ? texts[0]?.to : undefined;
+  const { host, expiresAt, alsoAllows, offersAllow } = batch;
+  const count = batch.texts.length;
+  const to = offersAllow ? batch.texts[0]?.to : undefined;
   const offer = to ? { to, challenge, ...allowView(to) } : null;
-  const cards = texts.map(({ to, text }, index) =>
+  const cards = batch.texts.map(({ to, text }, index) =>
     element("li", [
-      element("p", `${index + 1} of ${count}`, "quiet"),
+      element(
+        "p",
+        t("page.cardNumber", { number: index + 1, total: count }),
+        "quiet",
+      ),
       recipientView(to),
       textView(text),
     ]),
@@ -613,23 +647,12 @@ function batchView(batch, challenge) {
   // Safari doesn't call it a list without its numbers.
   list.setAttribute("role", "list");
   return [
-    element(
-      "h1",
-      count === 1 ? "1 text to approve" : `${count} texts to approve`,
-    ),
-    element(
-      "p",
-      "An agent wants to send this from your Mac, and needs your approval.",
-    ),
+    element("h1", t("page.batchTitle", { count })),
+    element("p", t("page.batchIntro")),
     list,
     ...(alsoAllows === null
       ? []
-      : [
-          element(
-            "p",
-            `Approving this also allows ${alsoAllows} more ${alsoAllows === 1 ? "text" : "texts"} without asking.`,
-          ),
-        ]),
+      : [element("p", t("page.alsoAllows", { count: alsoAllows }))]),
     ...(offer ? [offer.view] : []),
     // Last, so that everything there is to check comes before it.
     ...actionsView([
@@ -640,88 +663,58 @@ function batchView(batch, challenge) {
   ];
 }
 
-/** @type {Record<Problem["kind"] | "answered" | "cut_off" | "framed" | "broken", [title: string, text: string]>} */
+/** @type {Record<Problem["kind"] | "answered" | "cut_off" | "framed" | "broken", [title: Key, text: Key]>} */
 const PROBLEMS = {
-  gone: [
-    "Nothing to approve here",
-    "This was already approved or cancelled, or it expired, or another request replaced it. If you approved it, check on your Mac or ask your agent before anything is sent again.",
-  ],
-  answered: [
-    "This isn't waiting any more",
-    "Your first answer probably went through. To be sure, check on your Mac, or ask your agent before anything is sent again.",
-  ],
-  try_again: [
-    "Couldn't get the request",
-    "Your Mac may be asleep, offline or busy. Try again in a minute.",
-  ],
-  warning: [
-    "Don't approve this",
-    "What arrived isn't what lata sent, so this page isn't showing it. Something between your Mac and this page may have changed it.",
-  ],
-  cut_off: [
-    "Don't approve this",
-    "Part of it doesn't fit on this screen, so this page isn't showing any of it. You can check it on your Mac.",
-  ],
-  broken: [
-    "This app can't start",
-    "Close it, and open it again. If that doesn't help, remove it from your Home Screen, add it again, and pair this phone again. Until then, you can approve texts on your Mac.",
-  ],
-  framed: [
-    "Open this page by itself",
-    "Another site is showing this page inside its own, where it could cover part of it.",
-  ],
-  update: [
-    "This page can't open that link",
-    "The link comes from a different version of lata. Reload this page, and update lata on your Mac. If you host your own copy of this page, update that too.",
-  ],
-  bad_link: [
-    "Nothing to show here",
-    "This page shows what an agent is asking for, such as texts it wants to send, so that you can check and approve it. To use it, pair your phone with lata, and open lata from your Home Screen.",
-  ],
+  gone: ["page.goneTitle", "page.goneText"],
+  answered: ["page.answeredTitle", "page.answeredText"],
+  try_again: ["page.tryAgainTitle", "page.tryAgainText"],
+  warning: ["page.dontApproveTitle", "page.warningText"],
+  cut_off: ["page.dontApproveTitle", "page.cutOffText"],
+  broken: ["page.brokenTitle", "page.brokenText"],
+  framed: ["page.framedTitle", "page.framedText"],
+  update: ["page.updateTitle", "page.updateText"],
+  bad_link: ["page.badLinkTitle", "page.badLinkText"],
 };
 
 /**
  * What the tab is called. Always fixed words, because the browser keeps it in
  * its history. A problem is called what its heading says.
  *
- * @type {Record<string, string>}
+ * @type {Record<string, Key>}
  */
 const TITLES = {
   ...Object.fromEntries(
     Object.entries(PROBLEMS).map(([kind, [title]]) => [kind, title]),
   ),
-  batch: "Texts to approve",
-  sender: "Sender to allow",
-  progress: "Approved texts",
-  done: "Request answered",
-  pairing: "Pair this phone",
-  paired: "Phone paired",
+  batch: "page.batchPage",
+  sender: "page.senderPage",
+  progress: "page.progressPage",
+  done: "page.donePage",
+  pairing: "page.pairPage",
+  paired: "page.pairedPage",
 };
 
-const ANSWERED_BEFORE =
-  "You answered this before, and that may have gone through. Check on your Mac before your agent sends it again.";
-
-/** @type {{ label: string, className?: string, act: () => Promise<string | void> }} */
-const retryAction = {
-  label: "Try again",
+/** @returns {{ label: string, className?: string, act: () => Promise<string | void> }} */
+const retryAction = () => ({
+  label: t("page.tryAgain"),
   // The user may have tapped Cancel since, without getting a reply.
-  act: async () => (mayHaveArrived ? ANSWERED_BEFORE : reload()),
-};
+  act: async () => (mayHaveArrived ? t("page.answeredBefore") : reload()),
+});
 
 /** @param {keyof typeof PROBLEMS} kind */
 function problemView(kind) {
   const [title, text] = PROBLEMS[kind];
-  const view = [element("h1", title), element("p", text)];
+  const view = [element("h1", t(title)), element("p", t(text))];
   if (kind === "try_again" || kind === "broken") {
-    const button = element("button", "Try again");
+    const button = element("button", t("page.tryAgain"));
     button.addEventListener("click", reload);
     view.push(button);
   }
   // Otherwise the app would be stuck if that hilo never comes back.
   if (kind === "try_again" && isInstalled) {
     view.push(
-      element("p", "If your hilo has moved, pair this phone again.", "quiet"),
-      ...actionsView([pairAgainAction]),
+      element("p", t("page.pairAgainMoved"), "quiet"),
+      ...actionsView([pairAgainAction()]),
     );
   }
   // Loading the page again would forget that an answer may have arrived, and
@@ -732,14 +725,14 @@ function problemView(kind) {
       element(
         "p",
         canRetry
-          ? "It may fit if you turn the phone or make the text smaller, then tap Try again."
-          : ANSWERED_BEFORE,
+          ? t("page.cutOffTry", { button: t("page.tryAgain") })
+          : t("page.answeredBefore"),
       ),
     );
   }
   if (kind === "warning" || kind === "cut_off") {
     const link = readLink(currentLink);
-    const actions = canRetry ? [retryAction] : [];
+    const actions = canRetry ? [retryAction()] : [];
     if (!("kind" in link)) actions.push(cancelAction(link));
     if (actions.length > 0) view.push(...actionsView(actions));
   }
@@ -780,11 +773,15 @@ function show(kind, view) {
   if (isReloading || location.hash !== openedWith) return;
   shown.abort();
   shown = new AbortController();
-  document.title = TITLES[kind] ?? "lata";
+  const name = TITLES[kind];
+  document.title = name ? t(name) : "lata";
+  document.documentElement.lang = texts.language;
   main.className = kind;
   main.replaceChildren(...view);
   notice.textContent = "";
   main.removeAttribute("aria-busy");
+  // It may have taken so long that start.js gave up.
+  document.querySelector(".failed")?.setAttribute("hidden", "");
   // So that a screen reader starts with the result.
   const title = main.querySelector("h1");
   title?.setAttribute("tabindex", "-1");
@@ -818,8 +815,11 @@ let currentLink = location.hash;
 /** @param {string} link */
 async function showBatch(link) {
   currentLink = link;
+  // For start.js: this ends by itself, however long it takes.
+  main.className = "loading";
   const result = await openBatch(link);
   if (result.kind === "batch" || result.kind === "sender") {
+    prefer(result.language);
     const view =
       result.kind === "batch"
         ? batchView(result, await allowChallenge(result.approval.id))
@@ -839,26 +839,23 @@ const isInstalled =
 /** In a browser, after scanning lata's QR code. */
 function installView() {
   return [
-    element("h1", "Approve texts on this phone"),
-    element(
-      "p",
-      "When an agent wants to send a text that needs your approval, this phone will notify you.",
-    ),
+    element("h1", t("page.installTitle")),
+    element("p", t("page.installIntro")),
     element(
       "ol",
       [
-        "Tap Copy below.",
-        "Tap Share, then Add to Home Screen.",
-        "Open lata from your Home Screen, and tap Paste there.",
+        t("page.installCopy", { button: t("page.copy") }),
+        t("page.installShare"),
+        t("page.installOpen", { button: t("page.paste") }),
       ].map((step) => element("li", step)),
       "steps",
     ),
     ...actionsView([
       {
-        label: "Copy",
+        label: t("page.copy"),
         act: async () => {
           await navigator.clipboard.writeText(location.href);
-          return "Copied. Next, add this page to your Home Screen.";
+          return t("page.copied");
         },
       },
     ]),
@@ -868,19 +865,17 @@ function installView() {
 /** The first step in the app, because it can't see what the browser opened. */
 function pasteView() {
   return [
-    element("h1", "Pair this phone"),
-    element("p", [
-      "In the lata folder on your Mac, run this command, with the hostname of your hilo. Then scan the code it shows.",
-    ]),
+    element("h1", t("page.pairTitle")),
+    element("p", t("page.pasteText")),
     element("p", "npm run phone -- pair mac.example.com", "code"),
-    element("p", "If you copied the link from there, tap Paste."),
+    element("p", t("page.pasteCopied", { button: t("page.paste") })),
     ...actionsView([
       {
-        label: "Paste",
+        label: t("page.paste"),
         act: async () => {
           const pairing = readPairing(await navigator.clipboard.readText());
           if (!pairing) {
-            return "That isn't the link from your Mac's code. Scan the code again, and tap Copy on the page it opens.";
+            return t("page.linkAgain", { button: t("page.copy") });
           }
           show("pairing", notificationsView(pairing));
         },
@@ -889,20 +884,23 @@ function pasteView() {
   ];
 }
 
-const pairAgainAction = {
-  label: "Pair again",
+const pairAgainAction = () => ({
+  label: t("page.pairAgain"),
   className: "secondary",
   act: async () => show("pairing", pasteView()),
-};
+});
 
 /** Each step needs its own tap, or iOS doesn't ask. @param {Pairing} pairing */
 function notificationsView(pairing) {
   return [
-    element("h1", "1. Turn on notifications"),
-    element("p", ["This pairs the phone with ", isolated(pairing.host), "."]),
+    element("h1", t("page.notificationsTitle")),
+    element(
+      "p",
+      sentence("page.notificationsText", { host: isolated(pairing.host) }),
+    ),
     ...actionsView([
       {
-        label: "Turn on notifications",
+        label: t("page.turnOnNotifications"),
         act: async () => {
           const subscription = await subscribe(
             pairing,
@@ -910,7 +908,7 @@ function notificationsView(pairing) {
             forgetPairing,
           );
           if (!subscription) {
-            return "They aren't allowed. You can change that in the phone's settings, under Notifications.";
+            return t("page.notificationsOff");
           }
           show("pairing", passkeyView(pairing, subscription));
         },
@@ -927,6 +925,8 @@ function notificationsView(pairing) {
  */
 const credentials = new Map();
 
+const TEST_COMMAND = "npm run phone -- test";
+
 /** Whether the app is waiting to hear that it is paired. */
 let awaitsHost = false;
 
@@ -935,11 +935,11 @@ function passkeyView(pairing, subscription) {
   const { host } = pairing;
   let mayBePaired = false;
   return [
-    element("h1", "2. Create a passkey"),
-    element("p", "You'll use it to approve texts, with Face ID or Touch ID."),
+    element("h1", t("page.passkeyTitle")),
+    element("p", t("page.passkeyText")),
     ...actionsView([
       {
-        label: "Create a passkey",
+        label: t("page.createPasskey"),
         act: async () => {
           const credential =
             credentials.get(host) ?? (await createPasskey(pairing));
@@ -957,29 +957,32 @@ function passkeyView(pairing, subscription) {
             // It is paired even if this fails.
             await confirmHost(host).catch(() => {});
             show("paired", [
-              element("h1", "Paired"),
-              element("p", "Your Mac is sending a test notification now."),
+              element("h1", t("page.pairedTitle")),
+              element("p", t("page.pairedText")),
             ]);
             return;
           }
           if (kind === "unknown") mayBePaired = true;
           const isFinal = kind === "gone" || kind === "refused";
           if (mayBePaired && isFinal) {
-            return "This code doesn't work any more. Look at your Mac: if it says Paired, it may be this phone, so run npm run phone -- test there. If a notification arrives here, you're done. Otherwise, get a new code and tap Use a new code.";
+            return t("page.codeStopped", {
+              command: TEST_COMMAND,
+              button: t("page.useNewCode"),
+            });
           }
           if (mayBePaired) {
-            return "This phone may be paired already, but no reply came back. Tap again to find out, or look at your Mac.";
+            return t("page.mayBePaired");
           }
           // This phone certainly isn't paired with that code.
           awaitsHost = false;
           await forgetUnconfirmedHost().catch(() => {});
           return isFinal
-            ? "Your Mac didn't accept this code. Each one works once, for 15 minutes. Get a new one, then tap Use a new code."
-            : "Couldn't reach your Mac. Check that hilo is running, then tap again.";
+            ? t("page.codeRefused", { button: t("page.useNewCode") })
+            : t("page.unreachable");
         },
       },
       {
-        label: "Use a new code",
+        label: t("page.useNewCode"),
         className: "secondary",
         act: async () => show("pairing", pasteView()),
       },
@@ -999,26 +1002,22 @@ async function canNotify() {
 
 /** @param {string} host */
 const workingView = (host) => [
-  element("h1", "Notifications work"),
-  element("p", [
-    "The test from your Mac arrived, so you're all set. This phone is paired through ",
-    isolated(host),
-    ", and will let you know when an agent wants to send something.",
-  ]),
+  element("h1", t("page.workingTitle")),
+  element("p", sentence("page.workingText", { host: isolated(host) })),
 ];
 
 /** @param {string} host */
 async function idleView(host) {
   const isOn = await canNotify();
   return [
-    element("h1", isOn ? "Nothing to approve" : "Notifications are off"),
+    element("h1", isOn ? t("page.idleTitle") : t("page.idleOffTitle")),
     element(
       "p",
       isOn
-        ? ["Paired through ", isolated(host), "."]
-        : "This phone won't hear about texts to approve. Turn them on in the phone's settings, or pair it again.",
+        ? sentence("page.idleText", { host: isolated(host) })
+        : t("page.idleOffText"),
     ),
-    ...actionsView([pairAgainAction]),
+    ...actionsView([pairAgainAction()]),
   ];
 }
 
@@ -1026,15 +1025,11 @@ async function idleView(host) {
 function unconfirmedView(host) {
   awaitsHost = true;
   return [
-    element("h1", "This phone may be paired"),
-    element("p", [
-      "No reply came back from ",
-      isolated(host),
-      ". If your Mac says Paired, run this in the lata folder there. A notification here will confirm it.",
-    ]),
-    element("p", "npm run phone -- test", "code"),
-    element("p", "Otherwise, pair it again."),
-    ...actionsView([pairAgainAction]),
+    element("h1", t("page.unconfirmedTitle")),
+    element("p", sentence("page.unconfirmedText", { host: isolated(host) })),
+    element("p", TEST_COMMAND, "code"),
+    element("p", t("page.unconfirmedElse")),
+    ...actionsView([pairAgainAction()]),
   ];
 }
 
@@ -1070,14 +1065,13 @@ const BACK_MS = 1000;
  * @returns {Promise<ServiceWorkerRegistration>}
  */
 async function workerReady() {
-  const problem = "The part that gets notifications didn't start.";
   await registerWorker().catch(() => {
-    throw new Error(`${problem} Check your connection.`);
+    throw new TextError("page.workerOffline");
   });
   return Promise.race([
     navigator.serviceWorker.ready,
     new Promise((_, reject) => {
-      setTimeout(() => reject(new Error(problem)), WORKER_MS);
+      setTimeout(() => reject(new TextError("page.workerFailed")), WORKER_MS);
     }),
   ]);
 }
@@ -1085,6 +1079,8 @@ async function workerReady() {
 async function startApp() {
   // A batch can be shown without it, and pairing says so if it fails.
   registerWorker().catch(() => {});
+  prefer(await savedLanguage().catch(() => null));
+  sayOpening();
   const link = await latestLink();
   // Notifications may arrive, or be tapped, while the app is open. Look only
   // when the user comes back, so that nothing changes under their finger.
@@ -1150,8 +1146,16 @@ async function startApp() {
   show("app", unconfirmed ? unconfirmedView(unconfirmed) : pasteView());
 }
 
+/** In the page's language, once it is known. */
+function sayOpening() {
+  document.title = t("page.batchPage");
+  document.documentElement.lang = texts.language;
+  main.replaceChildren(element("h1", t("page.opening")));
+}
+
 async function start() {
   const { hash } = location;
+  sayOpening();
   // Someone could cover part of a batch, or make the user tap something else.
   if (window.top !== window) show("framed", problemView("framed"));
   else if (isInstalled && !/^#\d/.test(hash)) await startApp();

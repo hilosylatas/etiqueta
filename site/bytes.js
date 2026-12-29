@@ -1,3 +1,4 @@
+// @ts-check
 /** @param {Uint8Array | ArrayBuffer} bytes */
 export const encode = (bytes) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes)))
