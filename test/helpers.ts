@@ -130,3 +130,78 @@ export function seal(from: unknown, host = HOST, format = 2) {
     hash: `#${format}/${host}/${id}/${key.toString("base64url")}`,
   };
 }
+
+/**
+ * Makes the page think that it was opened from the Home Screen. It can't show
+ * what Apple does, such as with an address after unsubscribe().
+ */
+export const APP = `
+  {
+    // The app asks every 4 seconds, which is long for a test.
+    const wait = window.setTimeout;
+    window.setTimeout = (act, ms, ...rest) => wait(act, ms === 4000 ? 40 : ms, ...rest);
+  }
+  Object.defineProperty(navigator, "standalone", { value: true });
+  window.fake = { permission: "granted", subscription: null, clipboard: "" };
+  Object.defineProperty(navigator, "clipboard", { value: {
+    readText: async () => fake.clipboard,
+  } });
+  Object.defineProperty(window, "Notification", { value: {
+    get permission() { return fake.permission; },
+    requestPermission: async () => fake.permission,
+  } });
+  const pushManager = {
+    getSubscription: async () => fake.subscription,
+    subscribe: async ({ applicationServerKey }) => {
+      fake.pushKey = applicationServerKey.length;
+      fake.subscription ??= {
+        options: { applicationServerKey: applicationServerKey.buffer },
+        unsubscribe: async () => {
+          if (fake.stuck) throw new Error("no");
+          fake.subscription = null;
+          return true;
+        },
+        toJSON: () => ({
+          endpoint: "https://web.push.apple.com/x",
+          keys: { p256dh: "P", auth: "A" },
+        }),
+      };
+      return fake.subscription;
+    },
+  };
+  const worker = new EventTarget();
+  worker.register = async (address) => {
+    if (fake.isBroken) throw new Error("no worker");
+    fake.worker = String(address);
+  };
+  worker.ready = Promise.resolve({ pushManager });
+  Object.defineProperty(navigator, "serviceWorker", { value: worker });
+`;
+
+/** What lata sends in a test, so that the phone can disconnect itself. */
+export const DISCONNECT = { id: "d".repeat(43), key: "e".repeat(43) };
+
+/** With what the phone keeps once it is connected, for the page's console. */
+export const connected = (account: object | null, language = "en") => `
+  Promise.all([import("./saved.js"), navigator.serviceWorker.ready]).then(
+    async ([saved, { pushManager }]) => {
+      await pushManager.subscribe({ applicationServerKey: new Uint8Array(65) });
+      await saved.saveLanguage(${JSON.stringify(language)});
+      await saved.saveUnconfirmedHost(${JSON.stringify(HOST)}, "");
+      await saved.confirmHost(${JSON.stringify(HOST)});
+      const account = ${JSON.stringify(account)};
+      if (account) {
+        const disconnectKey = ${JSON.stringify(DISCONNECT)};
+        await saved.saveDetails({ host: ${JSON.stringify(HOST)}, at: 1, account, disconnectKey });
+      }
+    },
+  )`;
+
+/** Has notifications on from the start, unlike APP alone. */
+export const CONNECTED_APP = `${APP}
+  void pushManager.subscribe({ applicationServerKey: new Uint8Array(65) });`;
+
+export const account = {
+  name: "Sam Example",
+  addresses: ["+16175550109", "sam@example.com"],
+};

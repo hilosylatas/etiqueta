@@ -10,7 +10,7 @@
 
 **etiqueta** is the "label" on the can in **Hilos y Latas** ("strings and cans"). It shows what an agent wants to send through [lata](https://github.com/hilosylatas/lata), with every recipient and text, so that you can check it before you approve. It also asks you before agents can read texts from someone who isn't in your contacts. You can add it to your iPhone's Home Screen, where it is called lata, and approve there.
 
-> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [pair your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone).
+> **Status: early development.** The page is live at [e.hilosylatas.dev](https://e.hilosylatas.dev/), and shows something only once you [connect your phone](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md#approve-from-your-phone).
 
 It is in English, Spanish, French and Simplified Chinese, and uses the same language as lata on your Mac.
 
@@ -51,19 +51,19 @@ https://e.hilosylatas.dev/#<format>/<your hilo>/<hash of the encrypted texts>/<k
 ## Security
 
 - **hilo can't read, change or approve the texts.** It doesn't have the key or your passkey, and the page refuses anything that doesn't match the hash.
-- **hilo can't fake success.** The app says "Approved", "Sent", "Cancelled" or "Paired" only if the result has lata's proof. hilo could still lose your answer, or say falsely that it failed.
+- **hilo can't fake success.** The app says "Approved", "Sent", "Cancelled" or "Connected" only if the result has lata's proof. hilo could still lose your answer, or say falsely that it failed, or that this phone was already disconnected. The app then tells you to check on your Mac.
 - **You do trust whoever publishes the page.** They can't approve without you, but they could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
 - **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
 - **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch, and you can't approve it there.
 - **In a browser, the page stores nothing,** but a link that you open there stays in your browser's history.
-- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, the hostname of your hilo, also before it knows that pairing worked, and the language that lata used last.
+- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, the hostname of your hilo, also before it knows that connecting worked, the name, phone numbers and emails on your own card in Contacts, which its settings show, a key that can only disconnect this phone, which connection that is, whether connecting again dropped a request, and the language that lata used last.
 - hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
 - The page's host and your hilo's relay can see your IP address.
 - The page loads nothing from other sites. Its only dependency is a copy of [i18next](https://www.i18next.com), for texts in different languages. A test checks that it is exactly the one from npm. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page, so the page refuses to show anything inside a frame, and lata refuses a signature made in one.
 
 ## Host your own copy
 
-Publish the `site` folder on any static host with https. On GitHub Pages, fork this repo, enable workflows in its Actions tab, and choose "GitHub Actions" as the source in the Pages settings, where you can also set your own domain. Then run the "Site" workflow on the main branch. It also runs whenever main changes, and publishes only if the tests pass. After that, set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address. A passkey works only on the site where it was created, so if the address changes, pair your phone again.
+Publish the `site` folder on any static host with https. On GitHub Pages, fork this repo, enable workflows in its Actions tab, and choose "GitHub Actions" as the source in the Pages settings, where you can also set your own domain. Then run the "Site" workflow on the main branch. It also runs whenever main changes, and publishes only if the tests pass. After that, set [`LATA_APPROVAL_PAGE`](https://github.com/hilosylatas/lata/blob/main/docs/configuration.md) to its address. A passkey works only on the site where it was created, so if the address changes, connect your phone again.
 
 ## Development
 
@@ -74,6 +74,7 @@ npm ci
 npm test
 npm run preview   # opens the page in Chrome with made-up texts
 npm run preview -- sender   # the same, with a sender to allow
+npm run preview -- settings   # the app's settings
 npm run translations -- en   # lists what the page says, for translators
 ```
 

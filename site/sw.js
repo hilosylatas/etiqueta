@@ -1,7 +1,13 @@
 // @ts-check
 import { createTexts } from "./i18n.js";
-import { languageOf, readNotification } from "./notification.js";
-import { confirmHost, saveLanguage, saveLink, saveTest } from "./saved.js";
+import { detailsOf, languageOf, readNotification } from "./notification.js";
+import {
+  confirmHost,
+  saveDetails,
+  saveLanguage,
+  saveLink,
+  saveTest,
+} from "./saved.js";
 
 // Shows lata's notifications, also while the app is closed.
 
@@ -23,14 +29,19 @@ function parse(data) {
 
 /**
  * @param {ReturnType<typeof readNotification>} notification
- * @param {string | null} language
+ * @param {any} message
  */
-async function save({ link, host, isTest }, language) {
+async function save({ link, host, isTest }, message) {
+  const language = languageOf(message);
+  const details = detailsOf(message);
   // First, because it clears what an earlier pairing left.
-  const isNew = host !== null && (await confirmHost(host).catch(() => false));
+  const isNew =
+    host !== null &&
+    (await confirmHost(host, details?.disconnectKey?.id).catch(() => false));
   if (link) await saveLink(link.hash, link.at);
   // It matters less than the rest.
   if (language) await saveLanguage(language).catch(() => {});
+  if (details) await saveDetails(details).catch(() => {});
   if (isTest) await saveTest();
   if (!isNew && !isTest) return;
   // The app may be open, and still say that it is waiting for this.
@@ -46,7 +57,7 @@ async function receive(message) {
   const notification = readNotification(message, texts);
   const { title, body } = notification;
   await Promise.allSettled([
-    save(notification, language),
+    save(notification, message),
     // Only one batch waits at a time, so a new one takes the old one's place.
     worker.registration.showNotification(title, {
       body,

@@ -4,16 +4,16 @@ Standing rules for any coding agent working in this repo. Read [Approval from a 
 
 ## What this is
 
-A static page that shows what an agent is asking for through [lata](https://github.com/hilosylatas/lata): texts it wants to send, or a sender whose texts it wants to read. It gets that, encrypted, from [hilo](https://github.com/hilosylatas/hilo). It is also an app for the Home Screen, called lata there: once paired with lata, it gets notifications, and the user approves there with a passkey.
+A static page that shows what an agent is asking for through [lata](https://github.com/hilosylatas/lata): texts it wants to send, or a sender whose texts it wants to read. It gets that, encrypted, from [hilo](https://github.com/hilosylatas/hilo). It is also an app for the Home Screen, called lata there: once connected to lata, it gets notifications, and the user approves there with a passkey.
 - `site/` is the published site, exactly as it is. Put nothing else in it.
   - `batch.js`: reads the link, then gets, checks and decrypts the texts or the sender. No DOM.
   - `sender.js`: the wording about a sender. No DOM.
   - `visible.js`: finds characters that can't be seen. No DOM.
-  - `answer.js`: signs and sends the user's answer. `pair.js`: pairs a phone. No DOM.
+  - `answer.js`: signs and sends the user's answer. `pair.js`: connects and disconnects a phone. No DOM.
   - `progress.js`: asks lata how sending goes, only while the user is looking. Don't keep it: lata has the record. No DOM.
   - `notification.js` and `sw.js`: show lata's notifications.
   - `saved.js`: the little that the app keeps.
-  - `page.js`: shows the result, and the steps for pairing.
+  - `page.js`: shows the result, the settings, and the steps for connecting a phone.
   - `start.js`: opens `page.js`, or says that it can't. Keep it to what much older browsers can run.
   - `i18n.js`: picks the language and the texts, which are in `locales/`. No DOM.
   - `i18next.js`: an exact copy from npm, with its license. Never edit it. To update it, change the version in `package.json` and copy both files again.
@@ -26,8 +26,8 @@ A static page that shows what an agent is asking for through [lata](https://gith
 2. **Never leave anything out.** If part of a batch can't be shown, or doesn't fit on the screen, refuse all of it.
 3. **Everything from hilo and in the link is hostile,** and so are names and texts. Add them to the page only as text, never as HTML.
 4. **No dependencies in the page, and nothing from other sites.** The only exception is the copy of i18next, for plurals. Don't loosen the content security policy.
-5. **Never log or send** what the page opens, or any part of the link except the ID, which goes to hilo. **Store only** what `saved.js` does, and only in the installed app: the latest link, until it is answered or gone, the times of its notification and of the last test, the paired hostname, also while it isn't confirmed, and the language that lata used last. A page in a browser stores nothing.
-6. **A change must not break links from the lata people already run.** The format belongs to lata's `src/send/approval.ts`. Format 2 is a batch of texts, and format 3 a sender. A breaking change needs a new version number there, and the page must open both until lata has stopped sending the old one. Pairing and answers belong to lata's `src/phone/`, and `test/fixtures/` has examples from its real code.
+5. **Never log or send** what the page opens, or any part of the link except the ID, which goes to hilo. **Store only** what `saved.js` does, and only in the installed app: the latest link, until it is answered or gone, the times of its notification and of the last test, the hostname that it is connected through, also while it isn't confirmed, the account's name, phone numbers and emails, the key that only disconnects the phone, which connection that is, whether connecting again dropped a request, and the language that lata used last. A page in a browser stores nothing.
+6. **A change must not break links from the lata people already run.** The format belongs to lata's `src/send/approval.ts`. Format 2 is a batch of texts, and format 3 a sender. A breaking change needs a new version number there, and the page must open both until lata has stopped sending the old one. Connecting and answers belong to lata's `src/phone/`, and `test/fixtures/` has examples from its real code.
 7. **Never offer to approve** a batch unless all of it is on the screen, and sign only the ID of that batch. If the user checked the box to allow the recipient, sign the hash that `answer.js` makes from that ID instead, never anything else. The same goes for a sender, which has no such box. Never replace what is shown unless the user just came back or tapped a notification.
 8. **How sending goes is a convenience, not a record.** The app shows it only while it is open. lata has the record, and the agent can ask for it. Only what lata signed may change the result on the screen, or let the app move on from it. Anything else only adds a note. "Sent" means that Messages sent it, not that it was delivered, and the app stops asking then.
 9. Tests use made-up names, numbers and texts.
@@ -52,7 +52,7 @@ A static page that shows what an agent is asking for through [lata](https://gith
 
 - Install: `npm ci`
 - Test: `npm test`
-- See it in Chrome: `npm run preview`, `npm run preview -- sender` or `npm run preview -- allow`, and a language after that, such as `npm run preview -- batch es`
+- See it in Chrome: `npm run preview`, `npm run preview -- sender`, `npm run preview -- allow` or `npm run preview -- settings`, and a language after that, such as `npm run preview -- batch es`
 - Typecheck: `npm run typecheck`
 - Lint and check formatting: `npm run lint` (fix with `npm run format`)
 
