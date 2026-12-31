@@ -82,7 +82,7 @@
     "disconnect": "Déconnecter ce téléphone",
     "disconnectFailed": "Ce téléphone est peut-être toujours connecté. Vérifiez que votre Mac est allumé et que hilo est en marche, puis réessayez.",
     "disconnectFailedTitle": "Votre Mac n’a pas confirmé la déconnexion",
-    "disconnectLost": "Ceci ne concerne que le téléphone que vous tenez. Si vous avez perdu un téléphone, exécutez plutôt ceci dans le dossier de lata sur votre Mac :",
+    "disconnectLost": "Ceci ne concerne que le téléphone que vous avez en main. Si vous avez perdu un téléphone, exécutez plutôt ceci dans le dossier de lata sur votre Mac :",
     "disconnectMacGone": "Si vous n’utilisez plus ce Mac ou ce hilo, vous pouvez déconnecter uniquement sur ce téléphone. Si vous les utilisez encore, votre Mac risque de continuer à envoyer des demandes qui n’arriveront jamais, alors vérifiez aussi sur votre Mac.",
     "disconnectNeedsTest": "Ce téléphone ne peut pas encore demander à votre Mac de le déconnecter. Exécutez d’abord ceci dans le dossier de lata sur votre Mac. Quand la notification arrivera ici, réessayez.",
     "disconnectNoHelp": "Si rien n’arrive, ou si cela ne suffit pas, votre Mac ne reconnaît peut-être plus ce téléphone, ou lata doit y être mis à jour. Vous pouvez alors déconnecter uniquement sur ce téléphone, mais vérifiez ensuite aussi sur votre Mac.",
