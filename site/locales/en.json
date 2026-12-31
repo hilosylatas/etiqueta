@@ -75,7 +75,7 @@
     "disconnect": "Disconnect this phone",
     "disconnectFailed": "This phone may still be connected. Check that your Mac is on and hilo is running, then try again.",
     "disconnectFailedTitle": "Your Mac didn't confirm this",
-    "disconnectLost": "This is only for the phone you're holding. If you lost a phone, run this in the lata folder on your Mac instead:",
+    "disconnectLost": "This is only for the phone in your hand. If you lost a phone, run this in the lata folder on your Mac instead:",
     "disconnectMacGone": "If you don't use that Mac or that hilo any more, you can disconnect only on this phone. If you still use them, your Mac may go on sending requests that never arrive, so check there too.",
     "disconnectNeedsTest": "This phone can't ask your Mac to disconnect it yet. First, run this in the lata folder on your Mac. Once the notification arrives here, try again.",
     "disconnectNoHelp": "If nothing arrives, or it doesn't help, your Mac may not know this phone any more, or lata there may need an update. You can disconnect only on this phone instead, but then check on your Mac too.",
