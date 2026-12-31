@@ -2,7 +2,7 @@
 import { readLink } from "./batch.js";
 
 /** @import { Texts } from "./i18n.js" */
-/** @import { Account, Details } from "./saved.js" */
+/** @import { Account, Code, Details } from "./saved.js" */
 
 /** The versions of the notification, which are also those of its link. */
 const BATCH_VERSION = 2;
@@ -41,7 +41,7 @@ function isAccount(account) {
  */
 export function detailsOf(message) {
   if (message?.test !== true || !Number.isInteger(message.at)) return null;
-  const { host, at, account } = message;
+  const { host, at, connected_at, account } = message;
   if (typeof host !== "string") return null;
   const { id, key } = message.disconnect ?? {};
   const hasKey = [id, key].every(
@@ -50,6 +50,7 @@ export function detailsOf(message) {
   return {
     host,
     at,
+    ...(Number.isInteger(connected_at) ? { connectedAt: connected_at } : {}),
     // Null means that the user no longer has one.
     ...(account === null ? { account } : {}),
     ...(isAccount(account)
@@ -57,6 +58,25 @@ export function detailsOf(message) {
       : {}),
     ...(hasKey ? { disconnectKey: { id, key } } : {}),
   };
+}
+
+/**
+ * The code that the user types on the Mac, to show that this is their phone.
+ *
+ * @param {any} message
+ * @returns {Code | null}
+ */
+export function codeOf(message) {
+  const { code, pairing, passkey } = message ?? {};
+  const isValid =
+    [code, pairing, passkey?.id, passkey?.public_key].every(
+      (each) => typeof each === "string",
+    ) &&
+    /^\d{6}$/.test(code) &&
+    TOKEN.test(pairing);
+  if (!isValid) return null;
+  const { id, public_key } = passkey;
+  return { code, pairing, passkey: { id, public_key } };
 }
 
 /**
@@ -75,6 +95,16 @@ export function readNotification(message, { t }) {
       link: null,
       host: typeof message.host === "string" ? message.host : null,
       isTest: true,
+    };
+  }
+  if (codeOf(message)) {
+    return {
+      title: t("notification.codeTitle"),
+      // Not the code, because others may see the screen.
+      body: t("notification.codeBody"),
+      link: null,
+      host: null,
+      isTest: false,
     };
   }
   const { v, at, host, id, key, count } = message ?? {};

@@ -16,7 +16,7 @@ import {
   sendAnswer,
 } from "../site/answer.js";
 import { openBatch } from "../site/batch.js";
-import { detailsOf, readNotification } from "../site/notification.js";
+import { codeOf, detailsOf, readNotification } from "../site/notification.js";
 import { disconnect, readPairing, sendPairing } from "../site/pair.js";
 import {
   askProgress,
@@ -26,6 +26,7 @@ import {
 } from "../site/progress.js";
 import { type Hilo, hasChrome, launch, PAGE } from "./browser.ts";
 import offer from "./fixtures/from-lata-allow.json" with { type: "json" };
+import confirming from "./fixtures/from-lata-code.json" with { type: "json" };
 import settings from "./fixtures/from-lata-disconnect.json" with {
   type: "json",
 };
@@ -33,6 +34,7 @@ import fixture from "./fixtures/from-lata-push.json" with { type: "json" };
 import {
   APP,
   account,
+  attempt,
   CONNECTED_APP,
   connected,
   content,
@@ -58,7 +60,7 @@ function openPairing(secret: string, answer: string) {
     "sha256",
     Buffer.from(secret, "base64url"),
     "",
-    "lata pairing key",
+    "lata pairing candidate",
     32,
   );
   const decipher = createDecipheriv(
@@ -74,8 +76,16 @@ function openPairing(secret: string, answer: string) {
   return JSON.parse(opened.toString());
 }
 
-const lataPairing = readPairing(fixture.pairing.link);
+const lataPairing = readPairing(confirming.link);
 assert.ok(lataPairing);
+/** What lata sends to the phone with that link, once the user typed its code. */
+const connectedTest = {
+  test: true,
+  at: 1,
+  host: HOST,
+  language: "en",
+  disconnect: { id: confirming.id, key: "k".repeat(43) },
+};
 
 test("opens what lata sends to a paired phone", async () => {
   const { link, title } = readNotification(fixture.notification, english);
@@ -243,14 +253,14 @@ test("understands lata's test notification, and disconnects as it expects", asyn
 });
 
 test("reads only a whole link for pairing", () => {
-  const { link } = fixture.pairing;
+  const { link } = confirming;
   assert.equal(lataPairing.host, HOST);
   assert.deepEqual(readPairing(` ${link}\n`), lataPairing);
   for (const bad of [
     "",
     link.slice(0, -1),
     `${link}A`,
-    link.replace("#pair/1", "#pair/2"),
+    link.replace("#pair/2", "#pair/1"),
     link.replace(HOST, "localhost"),
     link.replace(HOST, "user@mac.example.com"),
     seal(content()).hash,
@@ -262,22 +272,44 @@ test("reads only a whole link for pairing", () => {
 test("only the Mac can read what a new phone sends", async () => {
   const phone = { subscription: { endpoint: "MARKER" }, credential: {} };
   const calls: { url: string; init: RequestInit }[] = [];
-  const outcome = await sendPairing(lataPairing, phone, {
-    fetch: async (url, init = {}) => {
-      calls.push({ url: String(url), init });
-      return Response.json(fixture.pairing.paired);
-    },
+  const send = (reply: object) =>
+    sendPairing(lataPairing, phone, {
+      fetch: async (url, init = {}) => {
+        calls.push({ url: String(url), init });
+        return Response.json(reply);
+      },
+    });
+  assert.deepEqual(await send(confirming.waiting), { kind: "waiting" });
+  // hilo can't say that the phone is connected.
+  assert.deepEqual(await send({ result: "paired", proof: "AAAA" }), {
+    kind: "unknown",
   });
-  assert.equal(outcome.kind, "done");
-  const forged = await sendPairing(lataPairing, phone, {
-    fetch: async () => Response.json({ result: "paired", proof: "AAAA" }),
-  });
-  assert.equal(forged.kind, "unknown");
   const { url, init } = calls[0] ?? {};
-  assert.equal(url, `https://${HOST}/approval/${fixture.pairing.id}`);
+  assert.equal(url, `https://${HOST}/approval/${confirming.id}`);
   const body = String(init?.body);
   assert.ok(!body.includes("MARKER") && !body.includes(lataPairing.secret));
   assert.deepEqual(openPairing(lataPairing.secret, body), phone);
+});
+
+test("understands lata's code, and doesn't show it in the notification", () => {
+  const { notification } = confirming;
+  const { code, pairing, passkey } = notification;
+  assert.deepEqual(codeOf(notification), { code, pairing, passkey });
+  const { title, body, ...rest } = readNotification(notification, english);
+  assert.equal(title, "Confirmation code");
+  assert.ok(!`${title} ${body}`.includes(code));
+  // It doesn't say that the phone is connected.
+  assert.deepEqual(rest, { link: null, host: null, isTest: false });
+  for (const bad of [
+    null,
+    {},
+    { ...notification, code: "12345" },
+    { ...notification, code: 123456 },
+    { ...notification, pairing: "short" },
+    { ...notification, passkey: { id: passkey.id } },
+  ]) {
+    assert.equal(codeOf(bad), null);
+  }
 });
 
 test("believes a result only with lata's own proof", async (t) => {
@@ -494,7 +526,7 @@ describe("the app, in Chrome", { skip }, () => {
       "document.querySelector('.status').textContent.includes('Scan the QR code')",
     );
     await page.evaluate(
-      `void (fake.clipboard = ${JSON.stringify(fixture.pairing.link)})`,
+      `void (fake.clipboard = ${JSON.stringify(confirming.link)})`,
     );
     await tap(page, "Paste");
     await page.heading("1. Turn on notifications");
@@ -508,7 +540,7 @@ describe("the app, in Chrome", { skip }, () => {
         ? { status: 503 }
         : {
             status: 200,
-            body: Buffer.from(JSON.stringify(fixture.pairing.paired)),
+            body: Buffer.from(JSON.stringify(confirming.waiting)),
           };
     };
     await tap(page, "Create a passkey");
@@ -516,7 +548,7 @@ describe("the app, in Chrome", { skip }, () => {
       "document.querySelector('.status').textContent.includes('hilo is running')",
     );
     await tap(page, "Create a passkey");
-    await page.heading("Connected");
+    await page.heading("3. Wait for the code");
     const [first, second] = sent.map((answer) =>
       openPairing(lataPairing?.secret ?? "", answer),
     );
@@ -528,6 +560,8 @@ describe("the app, in Chrome", { skip }, () => {
     });
     assert.equal(await page.evaluate("fake.pushKey"), 65);
     assert.equal(await page.evaluate("fake.worker"), "sw.js");
+    await push(page, connectedTest);
+    await page.heading("Notifications work");
     return {
       page,
       credential: first.credential as { id: string; public_key: string },
@@ -1763,18 +1797,13 @@ describe("the app, in Chrome", { skip }, () => {
     assert.match(await page.text(), /^(Approved|Sent)/);
   });
 
-  /** Goes as far as the last step of pairing, with these answers from hilo. */
-  async function pairing(statuses: number[]) {
-    let sent = 0;
-    const created = "window.created ?? 0";
+  test("one passkey does for more than one QR code", async () => {
+    const statuses = [404, 403, 504];
     const page = await chrome.open(
       "",
-      () => {
-        sent += 1;
-        return { status: statuses.shift() ?? 500 };
-      },
+      () => ({ status: statuses.shift() ?? 500 }),
       {
-        before: `${APP} fake.clipboard = ${JSON.stringify(fixture.pairing.link)};
+        before: `${APP} fake.clipboard = ${JSON.stringify(confirming.link)};
           const create = navigator.credentials.create.bind(navigator.credentials);
           navigator.credentials.create = (options) => {
             window.created = (window.created ?? 0) + 1;
@@ -1789,67 +1818,32 @@ describe("the app, in Chrome", { skip }, () => {
       await page.heading("1. Turn on notifications");
       await tap(page, "Turn on notifications");
       await page.heading("2. Create a passkey");
-    };
-    await paste();
-    const create = async (expected: string) => {
-      const before = sent;
       await tap(page, "Create a passkey");
-      await page.until(
-        `document.querySelector('button').ariaDisabled !== 'true' && document.querySelector('.status').textContent.includes(${JSON.stringify(expected)})`,
-      );
-      assert.equal(sent, before + 1);
     };
-    /** What the worker does when a notification says where it is from. */
-    const confirm = (host: string) =>
-      page.evaluate(
-        `import("./saved.js").then(({ confirmHost }) => confirmHost(${JSON.stringify(host)}))`,
-      );
-    return { page, paste, create, confirm, created };
-  }
-
-  test("a code that stopped working isn't offered again", async () => {
-    const first = await pairing([404]);
-    await first.create("didn't accept this QR code");
-    await first.page.evaluate("void location.reload()");
-    await first.page.heading("Connect this phone");
-
-    const { page, paste, create, created } = await pairing([504, 403, 504]);
-    await create("Tap again to find out");
-    await create("get a new QR code");
-    await tap(page, "Use a new QR code");
+    for (let i = 0; i < 2; i += 1) {
+      await paste();
+      await status(page, "didn't accept this QR code");
+      await tap(page, "Use a new QR code");
+    }
     await paste();
-    await create("Tap again to find out");
-    // One passkey does for both codes.
-    assert.equal(await page.evaluate(created), 1);
+    await page.heading("3. Wait for the code");
+    assert.equal(await page.evaluate("window.created"), 1);
   });
 
-  test("a pairing without a reply is confirmed by a notification", async () => {
-    const { page, create, confirm } = await pairing([504]);
-    await create("Tap again to find out");
+  test("a code that lata refused leaves nothing behind", async () => {
+    const page = await chrome.open("", () => ({ status: 404 }), {
+      before: `${APP} fake.clipboard = ${JSON.stringify(confirming.link)};`,
+      passkeys: true,
+    });
+    await page.heading("Connect this phone");
+    await tap(page, "Paste");
+    await page.heading("1. Turn on notifications");
+    await tap(page, "Turn on notifications");
+    await page.heading("2. Create a passkey");
+    await tap(page, "Create a passkey");
+    await status(page, "didn't accept this QR code");
     await page.evaluate("void location.reload()");
-    await page.heading("This phone may be connected");
-    assert.ok((await page.text()).includes(HOST));
-    assert.equal(await confirm("other.example.com"), false);
-    await comeBack(page);
-    await page.heading("This phone may be connected");
-    assert.equal(await confirm(HOST), true);
-    await page.evaluate(
-      "void navigator.serviceWorker.dispatchEvent(new Event('message'))",
-    );
-    // The made-up subscription is lost with the reload.
-    await page.heading("Notifications are off");
-    assert.equal(await confirm(HOST), false);
-  });
-
-  test("coming back while pairing again keeps the page", async () => {
-    const { page, create } = await pairing([504]);
-    await page.evaluate(
-      "import('./saved.js').then(async ({ saveUnconfirmedHost, confirmHost }) => { await saveUnconfirmedHost('old.example.com', ''); await confirmHost('old.example.com'); })",
-    );
-    await create("Tap again to find out");
-    await comeBack(page);
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    assert.match(await page.text(), /Tap again to find out/);
+    await page.heading("Connect this phone");
   });
 
   test("an older notification that arrives late changes nothing", async () => {
@@ -1883,7 +1877,7 @@ describe("the app, in Chrome", { skip }, () => {
   });
 
   test("pairing again keeps notifications, unless the key changed", async () => {
-    const { link } = fixture.pairing;
+    const { link } = confirming;
     const { pushKey } = lataPairing;
     const other = link.replace(pushKey, `${pushKey.slice(0, -2)}AA`);
     assert.notEqual(other, link);
@@ -1893,16 +1887,18 @@ describe("the app, in Chrome", { skip }, () => {
       [other, { isKept: false, host: null }],
     ] as const) {
       const { page } = await pairedApp();
-      await page.evaluate(`void (window.old = fake.subscription)`);
-      await page.evaluate(`void (fake.clipboard = ${JSON.stringify(next)})`);
       // Without a reload, which would lose the made-up subscription.
-      await page.evaluate(`Promise.all([
-        import("./pair.js"), import("./saved.js"),
-      ]).then(([{ readPairing, subscribe }, { forgetPairing }]) => subscribe(
-        readPairing(fake.clipboard),
-        () => navigator.serviceWorker.ready,
-        forgetPairing,
-      )).then(() => {})`);
+      const subscribeWith = (text: string) =>
+        page.evaluate(`Promise.all([
+          import("./pair.js"), import("./saved.js"),
+        ]).then(([{ readPairing, subscribe }, { forgetPairing }]) => subscribe(
+          readPairing(${JSON.stringify(text)}),
+          () => navigator.serviceWorker.ready,
+          forgetPairing,
+        )).then(() => {})`);
+      await subscribeWith(link);
+      await page.evaluate("void (window.old = fake.subscription)");
+      await subscribeWith(next);
       // The user stops here, before the Mac hears of it.
       const isKept = await page.evaluate("fake.subscription === old");
       const host = await page.evaluate(
@@ -1913,7 +1909,7 @@ describe("the app, in Chrome", { skip }, () => {
   });
 
   test("says so if the part for notifications can't start", async () => {
-    const link = JSON.stringify(fixture.pairing.link);
+    const link = JSON.stringify(confirming.link);
     const page = await chrome.open("", () => ({ status: 404 }), {
       before: `${APP} fake.isBroken = true; fake.clipboard = ${link};`,
     });
@@ -1953,7 +1949,7 @@ describe("the app, in Chrome", { skip }, () => {
   }
   const saved = (
     page: Page,
-    name: "pairedHost" | "savedAccount" | "savedDisconnectKey",
+    name: "pairedHost" | "savedAccount" | "savedDisconnectKey" | "savedCode",
   ) =>
     page.evaluate(
       `import("./saved.js").then(({ ${name} }) => ${name}()).then((value) => value ?? null)`,
@@ -1997,7 +1993,7 @@ describe("the app, in Chrome", { skip }, () => {
     // The user runs it, and the account appears here.
     await older.evaluate(
       `import("./saved.js").then(async ({ saveDetails, saveTest }) => {
-        await saveDetails({ host: ${JSON.stringify(HOST)}, at: 2, account: ${JSON.stringify(account)} });
+        await saveDetails({ host: ${JSON.stringify(HOST)}, at: 2, account: ${JSON.stringify(account)}, disconnectKey: ${JSON.stringify(DISCONNECT)} });
         await saveTest();
         navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data: "arrived" }));
       })`,
@@ -2048,19 +2044,26 @@ describe("the app, in Chrome", { skip }, () => {
     assert.doesNotMatch(await page.text(), /phone -- status/);
   });
 
-  test("connecting again to the same Mac keeps the account, but not the key", async () => {
+  /** The user begins to connect again, and lata hears of it. */
+  const begin = (page: Page, id: string) =>
+    page.evaluate(
+      `import("./saved.js").then(({ saveAttempt }) => saveAttempt(${attempt(id)})).then(() => {})`,
+    );
+  /** The host of a connection that lata hasn't confirmed. */
+  const waitsFor = (page: Page) =>
+    page.evaluate(
+      `import("./saved.js").then(({ savedAttempt }) => savedAttempt()).then((value) => value?.host ?? null)`,
+    );
+
+  test("beginning to connect again changes nothing yet", async () => {
     const page = await connectedApp();
-    // No reply came, and then an ordinary request arrived from that Mac.
-    const requestFrom = async (host: string) => {
-      await page.evaluate(
-        `import("./saved.js").then(({ saveUnconfirmedHost }) => saveUnconfirmedHost(${JSON.stringify(host)}, "")).then(() => {})`,
-      );
-      // The app doesn't hear of it, or it would load again meanwhile.
-      await push(page, { ...fixture.notification, host }, false);
-    };
-    await requestFrom(HOST);
+    await begin(page, "n".repeat(43));
+    // Neither does a request, or a test from an older lata.
+    await push(page, fixture.notification, false);
+    await push(page, { test: true, host: HOST }, false);
+    assert.equal(await waitsFor(page), HOST);
     assert.deepEqual(await saved(page, "savedAccount"), account);
-    assert.equal(await saved(page, "savedDisconnectKey"), null);
+    assert.deepEqual(await saved(page, "savedDisconnectKey"), DISCONNECT);
   });
 
   test("a test that arrives late changes nothing, and one without a card forgets it", async () => {
@@ -2081,12 +2084,9 @@ describe("the app, in Chrome", { skip }, () => {
     await push(page, late, false);
     const kept = [notification.account, notification.disconnect];
     assert.deepEqual(await details(), kept);
-    // Connecting again takes the key away, but the old one still can't return.
-    await page.evaluate(
-      `import("./saved.js").then(({ saveUnconfirmedHost }) => saveUnconfirmedHost(${JSON.stringify(HOST)}, "${"n".repeat(43)}")).then(() => {})`,
-    );
+    await begin(page, "n".repeat(43));
     await push(page, late, false);
-    assert.deepEqual(await details(), [notification.account, null]);
+    assert.deepEqual(await details(), kept);
     // lata couldn't read Contacts, and then the user has no card any more.
     const { account: _, ...unread } = notification;
     await push(page, { ...unread, at: at + 1 }, false);
@@ -2095,13 +2095,13 @@ describe("the app, in Chrome", { skip }, () => {
     assert.deepEqual(await details(), [null, notification.disconnect]);
   });
 
-  test("never disconnects with a key from before connecting again", async () => {
+  test("doesn't take an unknown key for a removed phone after connecting again", async () => {
     const answers: string[] = [];
     const page = await chrome.open(
       "",
       (_, answer = "") => {
         answers.push(answer);
-        return { status: 504 };
+        return { status: answers.length === 1 ? 504 : 404 };
       },
       { before: CONNECTED_APP, passkeys: true },
     );
@@ -2115,7 +2115,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.heading("Connect this phone");
     // The same Mac keeps the push key, so the old connection stays.
     await page.evaluate(`{
-      fake.clipboard = ${JSON.stringify(fixture.pairing.link)};
+      fake.clipboard = ${JSON.stringify(confirming.link)};
       const key = ${JSON.stringify(lataPairing?.pushKey)};
       const bytes = Uint8Array.from(atob(key.replaceAll("-", "+").replaceAll("_", "/")), (each) => each.charCodeAt(0));
       fake.subscription.options.applicationServerKey = bytes.buffer;
@@ -2126,20 +2126,26 @@ describe("the app, in Chrome", { skip }, () => {
     await page.heading("2. Create a passkey");
     // Neither lata's reply nor its test arrives.
     await tap(page, "Create a passkey");
-    await status(page, "Tap again to find out");
+    await page.heading("3. Wait for the code");
     assert.equal(answers.length, 1);
     await page.evaluate("void location.reload()");
     await page.heading("Nothing to approve");
     await askToDisconnect(page);
     await tap(page, "Disconnect this phone");
     await page.until("document.body.innerText.includes('phone -- test')");
-    assert.equal(answers.length, 1);
+    // lata doesn't know the earlier key, which can mean that it took the new
+    // connection. So the phone mustn't say that it is disconnected.
+    assert.equal(answers.length, 2);
     assert.equal(await saved(page, "pairedHost"), HOST);
-    // The test brings a key that works, whichever connection lata has.
-    await push(page, settings.notification, false);
     await tap(page, "Try again");
-    await page.heading("Your Mac didn't confirm this");
-    assert.deepEqual(JSON.parse(answers[1] ?? ""), settings.cancel);
+    await status(page, "hasn't arrived");
+    assert.equal(answers.length, 2);
+    // The test brings the new key.
+    await push(page, connectedTest, false);
+    await tap(page, "Try again");
+    await page.heading("Phone disconnected");
+    assert.equal(answers.length, 3);
+    assert.notEqual(answers[2], answers[1]);
   });
 
   test("the phone can let go of a Mac that is gone for good", async () => {
@@ -2170,15 +2176,9 @@ describe("the app, in Chrome", { skip }, () => {
       account: { name: id.slice(0, 1), addresses: [] },
       disconnect: { ...current, id },
     });
-    const start = (id: string) =>
-      page.evaluate(
-        `import("./saved.js").then(({ saveUnconfirmedHost }) => saveUnconfirmedHost(${JSON.stringify(HOST)}, "${id}")).then(() => {})`,
-      );
+    const start = (id: string) => begin(page, id);
     const name = async () => (await saved(page, "savedAccount"))?.name;
-    const unconfirmed = () =>
-      page.evaluate(
-        "import('./saved.js').then(({ unconfirmedHost }) => unconfirmedHost()).then((host) => host ?? null)",
-      );
+    const unconfirmed = () => waitsFor(page);
     const [a, b, c] = ["a", "b", "c"].map((each) => each.repeat(43)) as [
       string,
       string,
@@ -2220,8 +2220,8 @@ describe("the app, in Chrome", { skip }, () => {
     const names = ["savedAccount", "savedDisconnectKey", "pairedHost"] as const;
     const left = await page.evaluate(
       `import("./saved.js").then(async (saved) => {
-        await saved.saveUnconfirmedHost("other.example.com", "");
-        await saved.confirmHost("other.example.com");
+        await saved.saveAttempt(${attempt("x", "other.example.com")});
+        await saved.confirmHost("other.example.com", "x");
         return Promise.all(${JSON.stringify(names)}.map((name) => saved[name]()));
       })`,
     );
@@ -2336,7 +2336,8 @@ describe("the app, in Chrome", { skip }, () => {
   });
 
   test("a request can't interrupt the phone while it connects", async () => {
-    const { page } = await pairing([504]);
+    const { page, prepare } = await codeApp([504]);
+    await prepare();
     await page.evaluate(HOLD_REPLY);
     await saveLink(page, seal(content()).hash);
     await comeBack(page);
@@ -2349,26 +2350,26 @@ describe("the app, in Chrome", { skip }, () => {
       "document.querySelector('.newer .status').textContent === 'Working…'",
     );
     await page.evaluate("release()");
-    await status(page, "Tap again to find out");
+    await page.heading("3. Wait for the code");
     assert.equal(await page.evaluate("window.stayed"), true);
     await tap(page, "Show the request");
     await page.until("!window.stayed");
   });
 
   test("waits for lata's reply, whatever arrives meanwhile", async () => {
-    const { page, confirm } = await pairing([504]);
+    const { page, prepare } = await codeApp([504]);
+    await prepare();
     await page.evaluate(HOLD_REPLY);
     await page.evaluate("void (window.stayed = true)");
     await tap(page, "Create a passkey");
     await page.until("window.release");
-    // A notification says that it worked, before the reply does.
-    assert.equal(await confirm(HOST), true);
+    // The user was quick, and lata's test is here before the reply.
+    await push(page, connectedTest);
     await comeBack(page);
     await pause();
     assert.equal(await page.evaluate("window.stayed"), true);
     await page.evaluate("release()");
-    // The made-up subscription is lost with the reload.
-    await page.heading("Notifications are off");
+    await page.heading("Notifications work");
   });
 
   test("a request during a failed disconnect is offered afterwards", async () => {
@@ -2391,20 +2392,20 @@ describe("the app, in Chrome", { skip }, () => {
     const page = await connectedApp();
     const change = (call: string) =>
       page.evaluate(`import("./saved.js").then((saved) => saved.${call})`);
-    const isWaiting = () => change("unconfirmedHost()");
-    await change(`saveUnconfirmedHost("${HOST}", "x")`);
+    const isWaiting = () => waitsFor(page);
+    await begin(page, "x");
     await push(page, fixture.notification, false);
     // Nor does a test from before, also if the app never knew its pairing.
     const { disconnect: _, ...test } = settings.notification;
     await push(page, test, false);
     assert.equal(await isWaiting(), HOST);
     // lata refuses. The request and the key still work.
-    await change("forgetUnconfirmedHost()");
+    await change(`forgetAttempt("x")`);
     assert.deepEqual(await saved(page, "savedDisconnectKey"), DISCONNECT);
     assert.ok(await latest(page));
 
     // This time it accepts, and that request needs the old passkey.
-    await change(`saveUnconfirmedHost("${HOST}", "y")`);
+    await begin(page, "y");
     await change(`confirmHost("${HOST}", "y")`);
     assert.equal(await latest(page), null);
     assert.equal(await change("hasMissed()"), true);
@@ -2440,24 +2441,8 @@ describe("the app, in Chrome", { skip }, () => {
     await older.until("document.querySelector('.newer')");
   });
 
-  test("a refused code leaves the earlier connection as it was", async () => {
-    const page = await connectedApp();
-    const change = (calls: string) =>
-      page.evaluate(`import("./saved.js").then(async (saved) => { ${calls} })`);
-    const start = `await saved.saveUnconfirmedHost("${HOST}", "x");`;
-    const refuse = "await saved.forgetUnconfirmedHost();";
-    const key = () => saved(page, "savedDisconnectKey");
-    await change(start);
-    assert.equal(await key(), null);
-    await change(refuse);
-    assert.deepEqual(await key(), DISCONNECT);
-    // lata may have accepted the first of two, so the old key can't be trusted.
-    await change(start + start + refuse);
-    assert.equal(await key(), null);
-  });
-
   test("opens a new request at once after connecting again", async () => {
-    const link = JSON.stringify(fixture.pairing.link);
+    const link = JSON.stringify(confirming.link);
     const page = await chrome.open(
       "",
       (_, answer) =>
@@ -2465,7 +2450,7 @@ describe("the app, in Chrome", { skip }, () => {
           ? { status: 404 }
           : {
               status: 200,
-              body: Buffer.from(JSON.stringify(fixture.pairing.paired)),
+              body: Buffer.from(JSON.stringify(confirming.waiting)),
             },
       { before: `${APP} fake.clipboard = ${link};`, passkeys: true },
     );
@@ -2478,7 +2463,10 @@ describe("the app, in Chrome", { skip }, () => {
     await tap(page, "Turn on notifications");
     await page.heading("2. Create a passkey");
     await tap(page, "Create a passkey");
-    await page.heading("Connected");
+    await page.heading("3. Wait for the code");
+    await page.until("document.querySelector('.newer')");
+    await push(page, connectedTest);
+    await page.heading("Notifications work");
     await saveLink(page, seal(content()).hash);
     await comeBack(page);
     await page.heading("Nothing to approve here");
@@ -2510,7 +2498,7 @@ describe("the app, in Chrome", { skip }, () => {
     const connectAgain = async (page: Page) => {
       await page.evaluate(
         `import("./saved.js").then(async (saved) => {
-          await saved.saveUnconfirmedHost(${JSON.stringify(HOST)}, "x");
+          await saved.saveAttempt(${attempt("x")});
           await saved.confirmHost(${JSON.stringify(HOST)}, "x");
         })`,
       );
@@ -2534,12 +2522,12 @@ describe("the app, in Chrome", { skip }, () => {
     );
 
     // The whole way, with a request that arrives in between.
-    const link = JSON.stringify(fixture.pairing.link);
+    const link = JSON.stringify(confirming.link);
     const whole = await chrome.open(
       "",
       () => ({
         status: 200,
-        body: Buffer.from(JSON.stringify(fixture.pairing.paired)),
+        body: Buffer.from(JSON.stringify(confirming.waiting)),
       }),
       { before: `${APP} fake.clipboard = ${link};`, passkeys: true },
     );
@@ -2550,10 +2538,9 @@ describe("the app, in Chrome", { skip }, () => {
     await whole.heading("2. Create a passkey");
     await saveLink(whole, seal(content()).hash);
     await tap(whole, "Create a passkey");
-    await whole.heading("Connected");
-    assert.match(await whole.text(), missed);
-    // The test arrives a moment later, and must not hide it.
-    await push(whole, { test: true, host: HOST });
+    await whole.heading("3. Wait for the code");
+    assert.doesNotMatch(await whole.text(), missed);
+    await push(whole, connectedTest);
     await whole.heading("Notifications work");
     assert.match(await whole.text(), missed);
     // A new request makes it old news.
@@ -2574,7 +2561,7 @@ describe("the app, in Chrome", { skip }, () => {
     await page.heading("Connect this phone");
     assert.match(await page.text(), /replaces the current connection/);
     await page.evaluate(
-      `void (fake.clipboard = ${JSON.stringify(fixture.pairing.link)})`,
+      `void (fake.clipboard = ${JSON.stringify(confirming.link)})`,
     );
     await tap(page, "Paste");
     await page.heading("1. Turn on notifications");
@@ -2607,7 +2594,7 @@ describe("the app, in Chrome", { skip }, () => {
     );
     // It is still offered in the next step.
     await other.evaluate(
-      `void (fake.clipboard = ${JSON.stringify(fixture.pairing.link)})`,
+      `void (fake.clipboard = ${JSON.stringify(confirming.link)})`,
     );
     await tap(other, "Paste");
     await other.heading("1. Turn on notifications");
@@ -2627,8 +2614,478 @@ describe("the app, in Chrome", { skip }, () => {
     );
   });
 
+  /** Goes as far as waiting for lata's code, with these answers from hilo. */
+  async function codeApp(
+    /** Null is a connection that fails. */
+    replies: (number | null)[] = [200],
+    options: { before?: string } = {},
+  ) {
+    const sent: string[] = [];
+    const page = await chrome.open(
+      "",
+      (_, answer = "") => {
+        sent.push(answer);
+        const status = replies.shift();
+        if (status === null) return null;
+        if (status === undefined) return { status: 500 };
+        const body = Buffer.from(JSON.stringify(confirming.waiting));
+        return status === 200 ? { status, body } : { status };
+      },
+      {
+        before: `${options.before ?? APP}
+          fake.clipboard = ${JSON.stringify(confirming.link)};`,
+        passkeys: true,
+      },
+    );
+    const prepare = async () => {
+      await page.heading("Connect this phone");
+      await tap(page, "Paste");
+      await page.heading("1. Turn on notifications");
+      await tap(page, "Turn on notifications");
+      await page.heading("2. Create a passkey");
+    };
+    const connect = async () => {
+      await prepare();
+      await tap(page, "Create a passkey");
+      await page.heading("3. Wait for the code");
+    };
+    /** What lata sends once it has the phone's own answer. */
+    const code = (changes: object = {}) => {
+      const { credential } = openPairing(
+        lataPairing?.secret ?? "",
+        sent[0] ?? "",
+      );
+      const passkey = { ...credential, ...changes };
+      return { ...confirming.notification, passkey };
+    };
+    return { page, sent, prepare, connect, code };
+  }
+  const CODE = confirming.notification.code;
+  const spoken = [...CODE].join(" ");
+  test("shows lata's code, and is connected only once lata's test arrives", async () => {
+    const { page, connect, code } = await codeApp();
+    await connect();
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+    const digits = "document.querySelector('.digits').textContent";
+    assert.equal(await page.evaluate(digits), CODE);
+    assert.equal(
+      await page.evaluate("document.querySelector('.spoken').textContent"),
+      spoken,
+    );
+    assert.equal(await saved(page, "pairedHost"), null);
+    // iOS closed the app while the user was looking at the Mac.
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+    assert.equal(await page.evaluate(digits), CODE);
+    await push(page, connectedTest);
+    await page.heading("Notifications work");
+    assert.equal(await saved(page, "pairedHost"), HOST);
+    assert.deepEqual(
+      await saved(page, "savedDisconnectKey"),
+      connectedTest.disconnect,
+    );
+    assert.equal(await saved(page, "savedCode"), null);
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("shows no code for another passkey or connection", async () => {
+    const { page, connect, code } = await codeApp();
+    await connect();
+    const { passkey } = confirming.notification;
+    for (const bad of [
+      code({ id: passkey.id }),
+      code({ public_key: passkey.public_key }),
+      confirming.notification,
+      { ...code(), pairing: "p".repeat(43) },
+    ]) {
+      await push(page, bad);
+      await comeBack(page);
+      assert.equal(await saved(page, "savedCode"), null);
+    }
+    assert.ok(!(await page.text()).includes(spoken));
+    await page.heading("3. Wait for the code");
+    // Its own still counts.
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+  });
+
+  test("a code arrives even if hilo is too old to say so, or the app was closed", async () => {
+    const { page, connect, code } = await codeApp([504]);
+    await connect();
+    await page.evaluate("void location.reload()");
+    await page.heading("This phone may be connected");
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+    await page.evaluate(
+      "{ const now = Date.now; Date.now = () => now() + 16 * 60_000; }",
+    );
+    assert.equal(await saved(page, "savedCode"), null);
+  });
+
+  test("using the same link again after the app closed isn't another phone", async () => {
+    const { page, sent, connect } = await codeApp([200, 200]);
+    await connect();
+    await page.evaluate("void location.reload()");
+    await page.heading("This phone may be connected");
+    await tap(page, "Connect again");
+    await connect();
+    const [first, second] = sent.map((answer) =>
+      openPairing(lataPairing.secret, answer),
+    );
+    assert.ok(first && second);
+    assert.deepEqual(second, first);
+  });
+
+  test("doesn't say that a code is coming if no reply came", async () => {
+    for (const lost of [null, 504]) {
+      const { page, connect, code } = await codeApp([lost, lost, 200]);
+      await connect();
+      const isSure = "document.body.innerText.includes('is sending')";
+      assert.match(await page.text(), /may not know about this phone yet/);
+      assert.equal(await page.evaluate(isSure), false);
+      await tap(page, "Send the code again");
+      await status(page, "may not know about this phone yet");
+      assert.equal(await page.evaluate(isSure), false);
+      // Back online, lata says that it waits.
+      await tap(page, "Send the code again");
+      await page.until(isSure);
+      await push(page, code());
+      await page.heading("3. Type this code on your Mac");
+      assert.deepEqual(page.problems, []);
+    }
+  });
+
+  test("keeps a request that came before the test for the new connection", async () => {
+    const connectedAt = 5000;
+    const late = { ...connectedTest, at: 9000, connected_at: connectedAt };
+    for (const [at, host, isKept] of [
+      [connectedAt, HOST, true],
+      // It needs a passkey that lata no longer takes.
+      [connectedAt - 1, HOST, false],
+      // The clock of another Mac means nothing here.
+      [connectedAt + 1, "old.example.com", false],
+    ] as const) {
+      const { page, connect } = await codeApp();
+      await connect();
+      const request = { ...fixture.notification, at, host };
+      await push(page, request, false);
+      await push(page, late, false);
+      assert.equal(await saved(page, "pairedHost"), HOST);
+      assert.equal((await latest(page)) !== null, isKept, `${at} ${host}`);
+      const missed = "import('./saved.js').then((all) => all.hasMissed())";
+      assert.equal(await page.evaluate(missed), !isKept);
+    }
+  });
+
+  test("the user can leave the code for a request or the settings, and return", async () => {
+    const { page, connect, code } = await codeApp();
+    await connect();
+    await saveLink(page, seal(content()).hash);
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+    await page.evaluate("void location.reload()");
+    // The code came last, but the request is offered below it.
+    await page.heading("3. Type this code on your Mac");
+    await tap(page, "Show the request");
+    // hilo has no such request here.
+    await page.until(
+      "document.querySelector('h1').textContent !== '3. Type this code on your Mac'",
+    );
+    await page.evaluate(
+      "import('./saved.js').then(async (all) => all.forgetLink(await all.latestLink()))",
+    );
+    await page.evaluate("void location.reload()");
+    await page.heading("This phone may be connected");
+    await comeBack(page);
+    await pause();
+    await page.heading("This phone may be connected");
+    await tap(page, "Show the code");
+    await page.heading("3. Type this code on your Mac");
+    // Back from the steps for a new QR code doesn't end up here again either.
+    await tap(page, "Use a new QR code");
+    await page.heading("Connect this phone");
+    await tap(page, "Back");
+    await page.heading("This phone may be connected");
+    assert.deepEqual(page.problems, []);
+  });
+
+  /** The user taps the notification that brought the code. */
+  const tapCode = (page: Page) =>
+    page.evaluate(`(() => {
+      const client = { postMessage: (data) =>
+        navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data })), focus() {} };
+      window.worker.clients.matchAll = async () => [client];
+      const event = new Event("notificationclick");
+      event.notification = { tag: "code", close() {} };
+      let done;
+      event.waitUntil = (promise) => { done = promise; };
+      window.worker.dispatchEvent(event);
+      return done.then(() => {});
+    })()`);
+  /** lata's code for an attempt that `begin` made. */
+  const codeFor = (pairing: string) => ({
+    ...confirming.notification,
+    pairing,
+    passkey: { id: "a", public_key: "b" },
+  });
+
+  test("tapping the notification doesn't take a warning away", async () => {
+    const { page, credential, answerWith } = await pairedApp();
+    const batch = seal(content(undefined, credential.id));
+    answerWith((_, answer) =>
+      answer === undefined
+        ? { status: 200, body: batch.sealed }
+        : { status: 504 },
+    );
+    await saveLink(page, batch.hash);
+    await comeBack(page);
+    await page.heading("1 text to approve");
+    await begin(page, "n".repeat(43));
+    await push(page, codeFor("n".repeat(43)), false);
+    await tap(page, "Approve 1 text");
+    await status(page, "may have gone through");
+    await tapCode(page);
+    await page.until("document.querySelector('.code-offer')");
+    await status(page, "may have gone through");
+    await tap(page, "Show the code");
+    await page.heading("3. Type this code on your Mac");
+  });
+
+  test("tapping it after the code expired changes nothing", async () => {
+    const page = await connectedApp();
+    await begin(page, "n".repeat(43));
+    await push(page, codeFor("n".repeat(43)), false);
+    await tap(page, "Settings");
+    await page.heading("Settings");
+    await page.evaluate(
+      "{ const now = Date.now; Date.now = () => now() + 16 * 60_000; window.stayed = true; }",
+    );
+    await tapCode(page);
+    await pause();
+    assert.equal(await page.evaluate("window.stayed"), true);
+    await page.heading("Settings");
+  });
+
+  test("a newer request comes before a code that the user chose, and leads back", async () => {
+    const batch = seal(content());
+    const page = await connectedApp(account, () => ({
+      status: 200,
+      body: batch.sealed,
+    }));
+    await begin(page, "n".repeat(43));
+    await push(page, codeFor("n".repeat(43)), false);
+    await tapCode(page);
+    await page.heading("3. Type this code on your Mac");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await saveLink(page, batch.hash);
+    await page.evaluate("void location.reload()");
+    await page.heading("1 text to approve");
+    await page.until("document.querySelector('.code-offer')");
+    await tap(page, "Show the code");
+    await page.heading("3. Type this code on your Mac");
+    await tap(page, "Show the request");
+    await page.heading("1 text to approve");
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("going back to an earlier QR code is still the same phone", async () => {
+    const { page, sent, connect, code } = await codeApp([200, 200]);
+    await connect();
+    // Another was started since, and the app was closed.
+    await begin(page, "n".repeat(43));
+    await page.evaluate("void location.reload()");
+    await page.heading("This phone may be connected");
+    await tap(page, "Connect again");
+    await connect();
+    const [first, second] = sent.map((answer) =>
+      openPairing(lataPairing.secret, answer),
+    );
+    assert.ok(first && second);
+    assert.deepEqual(second, first);
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+  });
+
+  test("tapping the notification shows the code, whatever is open", async () => {
+    const page = await connectedApp();
+    await begin(page, "n".repeat(43));
+    await tap(page, "Settings");
+    await page.heading("Settings");
+    await saveLink(page, seal(content()).hash);
+    await push(page, codeFor("n".repeat(43)), false);
+    await saveLink(page, seal(content()).hash);
+    await tapCode(page);
+    await page.heading("3. Type this code on your Mac");
+    await page.until("document.querySelector('.newer')");
+  });
+
+  test("a late test counts for an earlier attempt, and the last one goes on", async () => {
+    const page = await connectedApp();
+    const [a, b] = ["a".repeat(43), "b".repeat(43)] as const;
+    await begin(page, a);
+    await begin(page, b);
+    const from = (id: string, at: number) => ({
+      ...connectedTest,
+      at,
+      disconnect: { ...connectedTest.disconnect, id },
+    });
+    await push(page, from(a, 1), false);
+    assert.equal((await saved(page, "savedDisconnectKey"))?.id, a);
+    assert.equal(await waitsFor(page), HOST);
+    await push(page, from(b, 2), false);
+    assert.equal((await saved(page, "savedDisconnectKey"))?.id, b);
+    assert.equal(await waitsFor(page), null);
+    // Neither can the first one take its place again.
+    await push(page, from(a, 3), false);
+    assert.equal((await saved(page, "savedDisconnectKey"))?.id, b);
+  });
+
+  test("an attempt from long ago doesn't keep the phone from disconnecting", async () => {
+    const page = await connectedApp();
+    await begin(page, "n".repeat(43));
+    await page.evaluate(
+      "{ const now = Date.now; Date.now = () => now() + 26 * 3_600_000; }",
+    );
+    assert.equal(await waitsFor(page), null);
+    // The Mac doesn't know this phone any more.
+    await askToDisconnect(page);
+    await tap(page, "Disconnect this phone");
+    await page.heading("Phone disconnected");
+
+    // But a test still says that the attempt had worked.
+    const other = await connectedApp();
+    await begin(other, confirming.id);
+    await other.evaluate(
+      "{ const now = Date.now; Date.now = () => now() + 26 * 3_600_000; }",
+    );
+    await push(other, connectedTest, false);
+    assert.deepEqual(
+      await saved(other, "savedDisconnectKey"),
+      connectedTest.disconnect,
+    );
+  });
+
+  test("coming back keeps the message that a QR code was refused", async () => {
+    const { page, connect, prepare } = await codeApp([200, 404]);
+    await connect();
+    await tap(page, "Use a new QR code");
+    const other = confirming.link.replace(
+      lataPairing.secret,
+      `${"s".repeat(42)}A`,
+    );
+    await page.evaluate(`void (fake.clipboard = ${JSON.stringify(other)})`);
+    await prepare();
+    await tap(page, "Create a passkey");
+    await status(page, "didn't accept this QR code");
+    await page.evaluate("void (window.stayed = true)");
+    await comeBack(page);
+    await pause();
+    assert.equal(await page.evaluate("window.stayed"), true);
+    // The first one can still turn out to have worked.
+    await push(page, connectedTest);
+    await page.heading("Notifications work");
+  });
+
+  test("the user can ask for the code again", async () => {
+    const { page, sent, connect } = await codeApp([200, 200, 503, 404]);
+    await connect();
+    for (const expected of [
+      "sending it again",
+      "hilo is running",
+      "doesn't work any more",
+    ]) {
+      await tap(page, "Send the code again");
+      await status(page, expected);
+    }
+    // The same phone each time, or lata would take it for another.
+    const phones = sent.map((answer) =>
+      openPairing(lataPairing.secret, answer),
+    );
+    assert.equal(phones.length, 4);
+    for (const phone of phones) assert.deepEqual(phone, phones[0]);
+    // A new QR code isn't replaced by a code for the old one.
+    await tap(page, "Use a new QR code");
+    await page.heading("Connect this phone");
+  });
+
+  test("a request and a code don't hide each other", async () => {
+    const { page, connect, code } = await codeApp();
+    await connect();
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+    const isFirst = () =>
+      page.evaluate(
+        `import("./saved.js").then(({ savedCode }) => savedCode()).then(({ isFirst }) => isFirst)`,
+      );
+    assert.equal(await isFirst(), true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await saveLink(page, seal(content()).hash);
+    assert.equal(await isFirst(), false);
+    const tags = await page.evaluate(`(async () => {
+      const tags = [];
+      window.worker.registration.showNotification = async (_, { tag }) => { tags.push(tag); };
+      window.pushed = tags;
+    })()`);
+    assert.equal(tags, undefined);
+    await push(page, code(), false);
+    await push(page, fixture.notification, false);
+    const [first, second] = await page.evaluate("window.pushed");
+    assert.notEqual(first, second);
+  });
+
+  test("giving up on connecting again doesn't cost the phone its key", async () => {
+    // Nobody types the code. The Mac still has the earlier connection.
+    const { notification, disconnected, cancel } = settings;
+    for (const isKnown of [true, false]) {
+      const answers: string[] = [];
+      const page = await chrome.open(
+        "",
+        (_, answer = "") => {
+          answers.push(answer);
+          const isPairing = answer.includes('"pair"');
+          const reply = isPairing ? confirming.waiting : disconnected;
+          return isPairing || isKnown
+            ? { status: 200, body: Buffer.from(JSON.stringify(reply)) }
+            : { status: 404 };
+        },
+        {
+          before: `${CONNECTED_APP}
+            fake.clipboard = ${JSON.stringify(confirming.link)};`,
+          passkeys: true,
+        },
+      );
+      await page.heading("Connect this phone");
+      await page.evaluate(connected(null));
+      await push(page, notification, false);
+      await page.evaluate("void location.reload()");
+      await page.heading("Notifications work");
+      await page.evaluate("void location.reload()");
+      await page.heading("Nothing to approve");
+      // Twice, because the user can try more than one QR code.
+      for (let i = 0; i < 2; i += 1) {
+        await begin(page, "n".repeat(43));
+      }
+      await tap(page, "Settings");
+      await page.heading("Settings");
+      await tap(page, "Disconnect this phone");
+      await page.heading("Disconnect this phone?");
+      await tap(page, "Disconnect this phone");
+      if (isKnown) {
+        await page.heading("Phone disconnected");
+        assert.doesNotMatch(await page.text(), /phone -- status/);
+      } else {
+        // lata may have connected it anew, so the app must not say otherwise.
+        await page.until("document.body.innerText.includes('phone -- test')");
+        assert.equal(await saved(page, "pairedHost"), HOST);
+      }
+      assert.deepEqual(JSON.parse(answers.at(-1) ?? ""), cancel);
+      assert.deepEqual(page.problems, []);
+    }
+  });
+
   test("a browser only explains how to install, and stores nothing", async () => {
-    const { hash } = new URL(fixture.pairing.link);
+    const { hash } = new URL(confirming.link);
     const page = await chrome.open(hash, () => ({ status: 404 }));
     await page.heading("Approve texts on this phone");
     assert.match(await page.text(), /Add to Home Screen/);

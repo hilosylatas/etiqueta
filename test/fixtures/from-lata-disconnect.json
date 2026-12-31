@@ -3,6 +3,7 @@
     "test": true,
     "at": 1893553445000,
     "host": "mac.example.com",
+    "connected_at": 1893553444000,
     "language": "en-US",
     "disconnect": {
       "id": "OS0kJh5dwo6basGhr9enF3fRCY-8nkisXqkcGDrLlQU",

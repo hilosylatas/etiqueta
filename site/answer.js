@@ -7,7 +7,8 @@ import { decode, encode, readBytes } from "./bytes.js";
 
 /** @import { Approval } from "./batch.js" */
 
-/** @typedef {{ result: "approved" | "cancelled" | "paired", key: BufferSource }} Expected The result that means success, and the key of lata's proof. */
+/** @typedef {{ result: "approved" | "cancelled", key: BufferSource }} Proven The result that means success, and the key of lata's proof. */
+/** @typedef {Proven | { result: "waiting" }} Expected Waiting has no proof, because it only means that a code may come. hilo gains nothing by making it up. */
 
 /** Longer than hilo waits for lata. */
 const TIMEOUT_MS = 40_000;
@@ -16,7 +17,7 @@ const TIMEOUT_MS = 40_000;
  * "try_again" means that lata certainly didn't act on it, and "unknown" that it
  * may have.
  *
- * @typedef {{ kind: "done", count: number, isAllowed: boolean } | { kind: "gone" | "refused" | "try_again" | "unknown" }} Outcome `isAllowed` is whether lata also allowed the recipient.
+ * @typedef {{ kind: "done", count: number, isAllowed: boolean } | { kind: "waiting" | "gone" | "refused" | "try_again" | "unknown" }} Outcome `isAllowed` is whether lata also allowed the recipient.
  */
 
 /**
@@ -65,15 +66,18 @@ export async function sendAnswer(to, answer, expected, options = {}) {
     if (response.status === 403) return { kind: "refused" };
     if (response.status === 503) return { kind: "try_again" };
     if (response.status !== 200) return { kind: "unknown" };
-    const { count, proof } = await readReply(response);
+    const { result, count, proof } = await readReply(response);
+    // Nothing else counts here. Only a notification says that the phone is
+    // connected.
+    if (expected.result === "waiting") {
+      return { kind: result === "waiting" ? "waiting" : "unknown" };
+    }
     // hilo could make up the rest, or change the count.
     // The count is part of what is signed, so as text it could hold the rest of
     // another result, such as that lata also allowed the recipient.
-    if (expected.result !== "paired" && !Number.isSafeInteger(count)) {
-      return { kind: "unknown" };
-    }
+    if (!Number.isSafeInteger(count)) return { kind: "unknown" };
     if (await hasProof(expected, count, proof)) {
-      return { kind: "done", count: count ?? 0, isAllowed: false };
+      return { kind: "done", count, isAllowed: false };
     }
     return (await hasAllowedProof(expected, count, proof))
       ? { kind: "done", count, isAllowed: true }
@@ -102,15 +106,15 @@ export const hmac = async (key, purpose) =>
     new TextEncoder().encode(purpose),
   );
 
-/** @param {Expected} expected @param {unknown} count @param {unknown} proof */
+/** @param {Proven} expected @param {unknown} count @param {unknown} proof */
 const hasProof = ({ result, key }, count, proof) =>
-  isSigned(key, result === "paired" ? result : `${result} ${count}`, proof);
+  isSigned(key, `${result} ${count}`, proof);
 
 /**
  * Whether lata says that it also allowed the recipient. That can be so even if
  * the last answer didn't ask for it, because an earlier one can arrive first.
  *
- * @param {Expected} expected @param {unknown} count @param {unknown} proof
+ * @param {Proven} expected @param {unknown} count @param {unknown} proof
  */
 const hasAllowedProof = async ({ result, key }, count, proof) =>
   result === "approved" && isSigned(key, `approved ${count} allowed`, proof);

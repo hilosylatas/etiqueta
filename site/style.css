@@ -28,7 +28,8 @@ h1:focus {
   color: var(--warning);
 }
 /* Only for screen readers. */
-.notice {
+.notice,
+.spoken {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -110,6 +111,15 @@ mark {
 .code {
   font:
     600 1.15em ui-monospace,
+    monospace;
+}
+.digits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.4em;
+  margin: 1.5rem 0;
+  font:
+    600 min(3rem, 16vw) / 1.2 ui-monospace,
     monospace;
 }
 .allow {

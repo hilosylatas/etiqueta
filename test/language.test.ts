@@ -7,6 +7,7 @@ import en from "../site/locales/en.json" with { type: "json" };
 import { type Hilo, hasChrome, launch } from "./browser.ts";
 import {
   APP,
+  attempt,
   CONNECTED_APP,
   connected,
   content,
@@ -190,7 +191,7 @@ describe("the language, in Chrome", { skip }, () => {
       const more = seal({ ...content(), also_allows: 10, language });
       const sender = seal({ ...senderContent(), language }, HOST, 3);
       const other = seal(content());
-      const pairing = `#pair/1/${HOST}/${"a".repeat(43)}/${"b".repeat(87)}`;
+      const pairing = `#pair/2/${HOST}/${"a".repeat(43)}/${"b".repeat(87)}`;
       const titles = texts.page ?? {};
       const forOne = titles.batchTitle_one ?? titles.batchTitle_other ?? "";
       const one = forOne.replace("{{count}}", "1");
@@ -262,7 +263,7 @@ describe("the language, in Chrome", { skip }, () => {
         await check(titles?.disconnectTitle);
         // Without a key, which is the longer way.
         await page.evaluate(
-          `import("./saved.js").then(({ saveUnconfirmedHost }) => saveUnconfirmedHost("x.example.com", "")).then(() => {})`,
+          `import("./saved.js").then(({ forgetPairing, saveAttempt, confirmHost }) => forgetPairing().then(() => saveAttempt(${attempt("p")})).then(() => confirmHost("${HOST}", "p"))).then(() => {})`,
         );
         await tap(titles?.disconnect);
         await page.until(
@@ -271,6 +272,25 @@ describe("the language, in Chrome", { skip }, () => {
         await check(titles?.disconnectTitle);
         await tap(titles?.disconnectOnly);
         await check(titles?.disconnectedTitle);
+        // The code for the Mac, also with text three times as large.
+        await page.evaluate(
+          `import("./saved.js").then(async ({ saveCode, saveAttempt }) => {
+            const passkey = { id: "a", public_key: "b" };
+            await saveAttempt({ host: "x.example.com", id: "p", passkey });
+            await saveCode({ code: "482913", pairing: "p", passkey });
+          })`,
+        );
+        await page.evaluate("void location.reload()");
+        await check(titles?.codeTitle);
+        await page.evaluate(
+          "void (document.documentElement.style.fontSize = '300%')",
+        );
+        assert.ok(
+          await page.evaluate(
+            "[...document.querySelectorAll('.digits span')].every((each) => each.getBoundingClientRect().right <= 320)",
+          ),
+          language,
+        );
         assert.deepEqual(page.problems, []);
       }),
     );
