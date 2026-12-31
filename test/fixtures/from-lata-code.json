@@ -1,0 +1,16 @@
+{
+  "link": "https://e.hilosylatas.dev/#pair/2/mac.example.com/YLLQVXK2klQA-52RcuMfY72rFfTlhV3de5NvwuBN9B0/BEOA7-SGsTIkToIiWTkCGElh2aYbfTVFyGZX3gmwP82QBLaAvpRLlzzXsBVVHZ3EfaxzCs0eeni-MpmRFdtroEs",
+  "id": "058V9mvimIHH8ZT9Lq_kiVQYw91WUS6y8_evZtM514c",
+  "waiting": {
+    "result": "waiting"
+  },
+  "notification": {
+    "code": "600471",
+    "pairing": "058V9mvimIHH8ZT9Lq_kiVQYw91WUS6y8_evZtM514c",
+    "passkey": {
+      "id": "U7sJimMimqs2hxIWPeVasEOGmrs",
+      "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUllqZQdjz8dHrrK9sMJkd61oNbD1CBqj2fi9Km7Rz8wlFMyWVsBKbTQGo1Yd6LaHmhmnPnplvwvXjcvPve10GQ"
+    },
+    "language": "en-US"
+  }
+}

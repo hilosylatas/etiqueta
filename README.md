@@ -51,12 +51,13 @@ https://e.hilosylatas.dev/#<format>/<your hilo>/<hash of the encrypted texts>/<k
 ## Security
 
 - **hilo can't read, change or approve the texts.** It doesn't have the key or your passkey, and the page refuses anything that doesn't match the hash.
-- **hilo can't fake success.** The app says "Approved", "Sent", "Cancelled" or "Connected" only if the result has lata's proof. hilo could still lose your answer, or say falsely that it failed, or that this phone was already disconnected. The app then tells you to check on your Mac.
+- **hilo can't fake success.** The app says "Approved", "Sent" or "Cancelled" only if the result has lata's proof. It says that the phone is connected only once a notification from lata does, because hilo can't send one. hilo could still lose your answer, or say falsely that it failed, or that this phone was already disconnected. The app then tells you to check on your Mac.
+- **Seeing the QR code isn't enough to connect a phone.** lata sends each phone that uses it a code, and you type yours on the Mac. The app shows the code only if lata got this phone's own passkey, so nobody can put theirs in its place.
 - **You do trust whoever publishes the page.** They can't approve without you, but they could change it to show a false list, or to leak what you open. To avoid that, host your own copy.
 - **Characters that can't be seen are marked,** such as `U+200B`, so that an agent can't hide those in a text you approve. This doesn't catch everything: letters that look alike, or extra spaces, aren't marked.
 - **Nothing is cut off without a sign.** If a name or text can't fit on your screen, the page shows a warning instead of the batch, and you can't approve it there.
 - **In a browser, the page stores nothing,** but a link that you open there stays in your browser's history.
-- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, the hostname of your hilo, also before it knows that connecting worked, the name, phone numbers and emails on your own card in Contacts, which its settings show, a key that can only disconnect this phone, which connection that is, whether connecting again dropped a request, and the language that lata used last.
+- **The app stores little:** the link to the latest batch, until you answer it or the app finds that it is gone, when that notification was sent and arrived, when a test notification last arrived, the hostname of your hilo, also before it knows that connecting worked, the name, phone numbers and emails on your own card in Contacts, which its settings show, a key that can only disconnect this phone, which connection that is, for the last few attempts to connect that lata hasn't confirmed, when they began, the code to type on your Mac, and the ID and public key of the passkey that it is for, whether connecting again dropped a request, and the language that lata used last.
 - hilo stops providing the texts once you approve or cancel them, or they expire. Someone who saved the encrypted texts before that, and later gets the link, could read them.
 - The page's host and your hilo's relay can see your IP address.
 - The page loads nothing from other sites. Its only dependency is a copy of [i18next](https://www.i18next.com), for texts in different languages. A test checks that it is exactly the one from npm. Its content security policy allows connections to any https address, because everyone's hilo has a different one. GitHub Pages can't send the header that stops other sites from framing the page, so the page refuses to show anything inside a frame, and lata refuses a signature made in one.
@@ -75,6 +76,7 @@ npm test
 npm run preview   # opens the page in Chrome with made-up texts
 npm run preview -- sender   # the same, with a sender to allow
 npm run preview -- settings   # the app's settings
+npm run preview -- code   # connecting: also wait, and unsure if no reply came
 npm run translations -- en   # lists what the page says, for translators
 ```
 

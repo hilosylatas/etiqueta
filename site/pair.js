@@ -4,8 +4,9 @@ import { readLink } from "./batch.js";
 import { decode, encode } from "./bytes.js";
 import { TextError } from "./i18n.js";
 
-// Pairs this phone with lata. The secret in lata's QR code proves that this is
-// the phone in front of the Mac, and hides what it sends from hilo.
+// Pairs this phone with lata. The secret in lata's QR code hides what it sends
+// from hilo. Others may have seen the QR code too, so lata then sends each phone
+// a code of its own, and the user types this one's on the Mac.
 //
 // The user reads "connect". The code says "pair", because the link, the answer
 // and the keys do, and lata and hilo have to agree on those.
@@ -22,7 +23,7 @@ const ALGORITHM = -7;
  * @returns {Pairing | null}
  */
 export function readPairing(text) {
-  const found = /#pair\/1\/([^/\s]+)\/([\w-]{43})\/([\w-]{87})$/.exec(
+  const found = /#pair\/2\/([^/\s]+)\/([\w-]{43})\/([\w-]{87})$/.exec(
     text.trim(),
   );
   const [, host = "", secret = "", pushKey = ""] = found ?? [];
@@ -32,7 +33,7 @@ export function readPairing(text) {
   return isValid ? { host, secret, pushKey } : null;
 }
 
-/** @param {string} secret @param {"id" | "key" | "result"} purpose */
+/** @param {string} secret @param {"id" | "candidate"} purpose */
 async function derive(secret, purpose) {
   const base = await crypto.subtle.importKey(
     "raw",
@@ -151,7 +152,7 @@ export const pairingId = async ({ secret }) =>
 export async function sendPairing({ host, secret }, phone, options) {
   const key = await crypto.subtle.importKey(
     "raw",
-    await derive(secret, "key"),
+    await derive(secret, "candidate"),
     "AES-GCM",
     false,
     ["encrypt"],
@@ -164,12 +165,10 @@ export async function sendPairing({ host, secret }, phone, options) {
   );
   const sealed = encode(new Uint8Array([...iv, ...new Uint8Array(encrypted)]));
   const id = await pairingId({ secret });
-  /** @type {import("./answer.js").Expected} */
-  const expected = { result: "paired", key: await derive(secret, "result") };
   return sendAnswer(
     { host, id },
     { action: "pair", sealed },
-    expected,
+    { result: "waiting" },
     options,
   );
 }

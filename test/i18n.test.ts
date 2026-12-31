@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { createTexts, TRANSLATIONS, type Translation } from "../site/i18n.js";
 import en from "../site/locales/en.json" with { type: "json" };
 import { languageOf, readNotification } from "../site/notification.js";
+import confirming from "./fixtures/from-lata-code.json" with { type: "json" };
 import { english, HOST, marked } from "./helpers.ts";
 import notes from "./notes.json" with { type: "json" };
 
@@ -261,6 +262,7 @@ test("a notification is in the language that lata sent", () => {
     { test: true, host: HOST },
     { v: 3, at: 1, host: HOST, id: "a".repeat(43), key: "b".repeat(43) },
     { v: 9 },
+    confirming.notification,
   ]) {
     const { title, body } = readNotification(message, spanish);
     assert.match(title, /^«.*»$/);

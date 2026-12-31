@@ -53,13 +53,5 @@
         "text": "all"
       }
     ]
-  },
-  "pairing": {
-    "link": "https://e.hilosylatas.dev/#pair/1/mac.example.com/Ooh3ne2mjKu_P9E-MZhchAzGal5-zep4wzBSx16ppqg/BM2FZKRIJ6RUVLsiHTPzXBylTq-wkNM0WQkzP-Cimi54jd2uggYMUGUVFj79AVaQKeeutRRrxKRvA-s82kaxIQc",
-    "id": "5gCMNFmoHrLdOhqZLhJfjiJVQOBI8YiYM69lL6rqFSE",
-    "paired": {
-      "result": "paired",
-      "proof": "41tAiWgxcB7IoxU4E2KUdpXLMp-P8ZsfN5ScaIbioic"
-    }
   }
 }

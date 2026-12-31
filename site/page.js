@@ -19,21 +19,22 @@ import {
 } from "./pair.js";
 import { askProgress, finalText, progressText } from "./progress.js";
 import {
-  confirmHost,
+  forgetAttempt,
   forgetLink,
   forgetMissed,
   forgetPairing,
   forgetTest,
-  forgetUnconfirmedHost,
   hasMissed,
   hasTest,
   latestLink,
   pairedHost,
+  putCodeFirst,
+  saveAttempt,
   savedAccount,
+  savedAttempt,
+  savedCode,
   savedDisconnectKey,
   savedLanguage,
-  saveUnconfirmedHost,
-  unconfirmedHost,
 } from "./saved.js";
 import { formatSender, historyText } from "./sender.js";
 import { makeVisible } from "./visible.js";
@@ -418,10 +419,23 @@ function offerNewer() {
       if (isAnswering) return t("page.waitForAnswer");
       // Loading the page again would lose lata's reply.
       if (isSendingPairing || isDisconnecting) return t("page.working");
+      // Or the page would open with that again.
+      await putCodeFirst(false).catch(() => {});
       reload();
     },
   };
   main.append(element("div", actionsView([action]), "newer"));
+}
+
+/**
+ * The way back to the code for the Mac, below a request or what became of it.
+ * Nothing changes by itself, because the user may be reading a warning.
+ */
+async function offerCode() {
+  const { signal } = shown;
+  const [action] = await codeActions();
+  if (!action || signal.aborted || main.querySelector(".code-offer")) return;
+  main.append(element("div", actionsView([action]), "finish code-offer"));
 }
 
 /**
@@ -818,6 +832,7 @@ function show(kind, view) {
   document.title = name ? t(name) : "lata";
   document.documentElement.lang = texts.language;
   main.className = kind;
+  onCode = null;
   main.replaceChildren(...view);
   notice.textContent = "";
   main.removeAttribute("aria-busy");
@@ -907,7 +922,11 @@ function installView() {
 const backAction = () => ({
   label: t("page.back"),
   className: "secondary",
-  act: async () => reload(),
+  act: async () => {
+    // Or the page would open with that again.
+    await putCodeFirst(false).catch(() => {});
+    reload();
+  },
 });
 
 /**
@@ -976,7 +995,15 @@ function notificationsView(pairing) {
           if (!subscription) {
             return t("page.notificationsOff");
           }
-          await showStep(passkeyView(pairing, subscription));
+          // Here, because Safari may refuse to make a passkey if anything else
+          // is awaited after the tap for that.
+          const { host } = pairing;
+          const id = await pairingId(pairing);
+          const attempt = await savedAttempt(id).catch(() => null);
+          const wasSent = attempt !== null;
+          // A new passkey would look like another phone to lata.
+          if (attempt) credentials.set(host, attempt.passkey);
+          await showStep(passkeyView(pairing, subscription, id, wasSent));
         },
       },
       backAction(),
@@ -988,7 +1015,7 @@ function notificationsView(pairing) {
  * Made for each host, and kept, so that trying again doesn't create another,
  * even with a new code.
  *
- * @type {Map<string, object>}
+ * @type {Map<string, import("./saved.js").Passkey>}
  */
 const credentials = new Map();
 
@@ -996,13 +1023,111 @@ const TEST_COMMAND = "npm run phone -- test";
 const STATUS_COMMAND = "npm run phone -- status";
 const REMOVE_COMMAND = "npm run phone -- remove";
 
+/**
+ * Shows the code for the Mac once it arrives. Null while the user isn't waiting
+ * for one, so that nothing else is replaced.
+ *
+ * @type {(() => Promise<void>) | null}
+ */
+let onCode = null;
+
+/**
+ * @typedef {{ pairing: Pairing, phone: object }} Sent
+ * @param {Sent | null} sent What to send again. Null if the app was closed since.
+ * @param {boolean} [isUnsure] Whether no reply came, so that lata may not know this phone.
+ */
+async function showCodeStep(sent, isUnsure = false) {
+  awaitsHost = true;
+  const saved = await savedCode();
+  await showStep(saved ? codeView(saved.digits) : codeWaitView(sent, isUnsure));
+  if (!saved) onCode = () => showCodeStep(sent);
+}
+
+const newCodeAction = () => ({
+  label: t("page.useNewCode"),
+  className: "secondary",
+  act: () => showStep(pasteView("again")),
+});
+
+/** @param {string} code */
+function codeView(code) {
+  // In two parts, which a large text size can put below each other.
+  const parts = [code.slice(0, 3), code.slice(3)];
+  const digits = element(
+    "p",
+    parts.map((part) => element("span", part)),
+    "digits",
+  );
+  digits.setAttribute("aria-hidden", "true");
+  return [
+    element("h1", t("page.codeTitle")),
+    digits,
+    // Otherwise a screen reader would say it as a number.
+    element("p", [...code].join(" "), "spoken"),
+    element("p", t("page.codeText")),
+    element(
+      "p",
+      t("page.codeEnded", { button: t("page.useNewCode") }),
+      "quiet",
+    ),
+    ...actionsView([newCodeAction()]),
+  ];
+}
+
+/** Because the user may have typed the code, and the test didn't arrive. */
+const stoppedText = () =>
+  t("page.codeStopped", {
+    command: TEST_COMMAND,
+    button: t("page.useNewCode"),
+  });
+
+/** @param {Sent | null} sent @param {boolean} isUnsure */
+function codeWaitView(sent, isUnsure) {
+  const again = {
+    label: t("page.sendCodeAgain"),
+    act: async () => {
+      if (!sent) return;
+      isSendingPairing = true;
+      try {
+        const { kind } = await sendPairing(sent.pairing, sent.phone);
+        // Now lata certainly knows this phone.
+        if (kind === "waiting" && isUnsure) return showCodeStep(sent);
+        if (kind === "waiting") return t("page.codeSentAgain");
+        if (kind === "unknown") {
+          return t("page.codeUnsure", { button: t("page.sendCodeAgain") });
+        }
+        return kind === "gone" || kind === "refused"
+          ? stoppedText()
+          : t("page.unreachable");
+      } finally {
+        isSendingPairing = false;
+        catchUp();
+      }
+    },
+  };
+  return [
+    element("h1", t("page.codeWaitTitle")),
+    element(
+      "p",
+      isUnsure
+        ? t("page.codeUnsure", { button: t("page.sendCodeAgain") })
+        : t("page.codeWaitText"),
+    ),
+    ...actionsView([...(sent ? [again] : []), newCodeAction()]),
+  ];
+}
+
 /** Whether the app is waiting to hear that it is paired. */
 let awaitsHost = false;
 
-/** @param {Pairing} pairing @param {object} subscription */
-function passkeyView(pairing, subscription) {
+/**
+ * @param {Pairing} pairing
+ * @param {object} subscription
+ * @param {string} id Of the pairing.
+ * @param {boolean} wasSent Whether lata may already know this phone, from before the app was closed.
+ */
+function passkeyView(pairing, subscription, id, wasSent) {
   const { host } = pairing;
-  let mayBePaired = false;
   return [
     element("h1", t("page.passkeyTitle")),
     element("p", t("page.passkeyText")),
@@ -1012,45 +1137,24 @@ function passkeyView(pairing, subscription) {
         act: async () => {
           isSendingPairing = true;
           try {
-            const credential =
+            const passkey =
               credentials.get(host) ?? (await createPasskey(pairing));
-            credentials.set(host, credential);
-            // Before sending, because the reply may never arrive. The app may
-            // also be closed by then. A notification can confirm it later.
-            const id = await pairingId(pairing);
-            await saveUnconfirmedHost(host, id);
-            awaitsHost = true;
-            const { kind } = await sendPairing(pairing, {
-              subscription,
-              credential,
-            });
-            if (kind === "done") {
-              awaitsHost = false;
-              // It is paired even if this fails.
-              await confirmHost(host, id).catch(() => {});
-              // Offered in an earlier step, and gone or said to be missed now.
-              hasNewer = false;
-              show("paired", [
-                element("h1", t("page.connectedTitle")),
-                element("p", t("page.connectedText")),
-                ...(await missedView()),
-              ]);
-              return;
+            credentials.set(host, passkey);
+            await saveAttempt({ host, id, passkey });
+            const phone = { subscription, credential: passkey };
+            const { kind } = await sendPairing(pairing, phone);
+            // Without a reply the code may still come, such as with an older
+            // hilo, which doesn't pass on that lata waits. So the app has to
+            // look out for it, but says that it isn't sure.
+            if (kind === "waiting" || kind === "unknown") {
+              return showCodeStep({ pairing, phone }, kind === "unknown");
             }
-            if (kind === "unknown") mayBePaired = true;
             const isFinal = kind === "gone" || kind === "refused";
-            if (mayBePaired && isFinal) {
-              return t("page.codeStopped", {
-                command: TEST_COMMAND,
-                button: t("page.useNewCode"),
-              });
-            }
-            if (mayBePaired) {
-              return t("page.mayBeConnected");
-            }
-            // This phone certainly isn't paired with that code.
-            awaitsHost = false;
-            await forgetUnconfirmedHost().catch(() => {});
+            if (wasSent) return isFinal ? stoppedText() : t("page.unreachable");
+            // This phone certainly isn't connected with that code.
+            await forgetAttempt(id).catch(() => {});
+            // Or coming back would look as if it had worked.
+            awaitsHost = (await savedAttempt().catch(() => null)) !== null;
             return isFinal
               ? t("page.codeRefused", { button: t("page.useNewCode") })
               : t("page.unreachable");
@@ -1060,11 +1164,7 @@ function passkeyView(pairing, subscription) {
           }
         },
       },
-      {
-        label: t("page.useNewCode"),
-        className: "secondary",
-        act: () => showStep(pasteView("again")),
-      },
+      newCodeAction(),
     ]),
   ];
 }
@@ -1090,8 +1190,25 @@ const missedView = async () =>
     ? [element("p", t("page.missedRequest"))]
     : [];
 
+/** The way back to a code that the user left. */
+const codeActions = async () =>
+  (await savedCode().catch(() => null))
+    ? [
+        {
+          label: t("page.showCode"),
+          className: "secondary",
+          act: async () => {
+            if (isAnswering) return t("page.waitForAnswer");
+            await putCodeFirst(true);
+            reload();
+          },
+        },
+      ]
+    : [];
+
 async function idleView() {
   const missed = await missedView();
+  const code = await codeActions();
   const settings = {
     label: t("page.settings"),
     className: "link",
@@ -1101,14 +1218,14 @@ async function idleView() {
     return [
       element("h1", t("page.idleTitle")),
       ...missed,
-      ...actionsView([settings]),
+      ...actionsView([...code, settings]),
     ];
   }
   return [
     element("h1", t("page.idleOffTitle")),
     element("p", t("page.idleOffText")),
     ...missed,
-    ...actionsView([connectAgainAction(), settings]),
+    ...actionsView([...code, connectAgainAction(), settings]),
   ];
 }
 
@@ -1174,6 +1291,11 @@ async function disconnectPhone(host, key) {
     // removed the phone on the Mac.
     if (key && kind !== "done" && kind !== "gone") {
       await showStep(failedView(host, key), "disconnecting");
+      return;
+    }
+    // The user began to connect again since, and that may have worked.
+    if (key && kind === "gone" && (await savedAttempt())) {
+      await showStep(noKeyView(host, key), "disconnecting");
       return;
     }
     const isProven = kind === "done";
@@ -1265,8 +1387,9 @@ function failedView(host, key) {
  * or if lata is too old, so the user can go on without the Mac.
  *
  * @param {string} host
+ * @param {import("./saved.js").DisconnectKey | null} [failed] The key that the Mac didn't know.
  */
-function noKeyView(host) {
+function noKeyView(host, failed = null) {
   return [
     element("h1", t("page.disconnectTitle")),
     element("p", t("page.disconnectNeedsTest")),
@@ -1277,7 +1400,9 @@ function noKeyView(host) {
         label: t("page.tryAgain"),
         act: async () => {
           const key = await savedDisconnectKey();
-          return key ? disconnectPhone(host, key) : t("page.disconnectNoTest");
+          return key && key.id !== failed?.id
+            ? disconnectPhone(host, key)
+            : t("page.disconnectNoTest");
         },
       },
       {
@@ -1291,14 +1416,14 @@ function noKeyView(host) {
 }
 
 /** @param {string} host */
-function unconfirmedView(host) {
+async function unconfirmedView(host) {
   awaitsHost = true;
   return [
     element("h1", t("page.unconfirmedTitle")),
     element("p", sentence("page.unconfirmedText", { host: isolated(host) })),
     element("p", TEST_COMMAND, "code"),
     element("p", t("page.unconfirmedElse")),
-    ...actionsView([connectAgainAction()]),
+    ...actionsView([...(await codeActions()), connectAgainAction()]),
   ];
 }
 
@@ -1345,12 +1470,17 @@ async function workerReady() {
   ]);
 }
 
+/** The app was closed while the user was connecting, and the code may still come. */
+function awaitCode() {
+  onCode = () => showCodeStep(null);
+}
+
 async function startApp() {
   // A batch can be shown without it, and pairing says so if it fails.
   registerWorker().catch(() => {});
   prefer(await savedLanguage().catch(() => null));
   sayOpening();
-  const link = await latestLink();
+  const [link, code] = await Promise.all([latestLink(), savedCode()]);
   // Notifications may arrive, or be tapped, while the app is open. Look only
   // when the user comes back, so that nothing changes under their finger.
   /** Whether the user has seen a result, and then left or tapped something. */
@@ -1362,10 +1492,11 @@ async function startApp() {
     isFinished ||= ["done", "paired", "disconnected"].includes(main.className);
   };
   const refresh = async () => {
-    const [latest, isTested, unconfirmed] = await Promise.all([
+    const [latest, isTested, attempt, code] = await Promise.all([
       latestLink(),
       hasTest(),
-      unconfirmedHost(),
+      savedAttempt(),
+      savedCode(),
     ]);
     // Nothing below waits, because a result can arrive at any moment, and must
     // not be replaced before the user sees it.
@@ -1375,13 +1506,15 @@ async function startApp() {
     // Texts are still going out, or some weren't sent.
     const isFollowing = main.className === "progress";
     // A notification said that the phone is connected after all.
-    const isConfirmed = awaitsHost && !unconfirmed;
+    const isConfirmed = awaitsHost && !attempt;
     if (isDisconnecting || isSendingPairing) {
       hasSkipped = true;
       return;
     }
     if (isAnswering) hasNewer ||= isNewer;
     else if (isConfirmed) reload();
+    else if (code && !code.isLeft && onCode) await onCode();
+    else if (code?.isFirst && main.className === "settings") reload();
     else if (
       isNewer &&
       (isUnread || hasNewer || isFollowing || isConnecting())
@@ -1404,6 +1537,19 @@ async function startApp() {
     const wasHere =
       !document.hidden && performance.now() - cameBackAt > BACK_MS;
     if (data === "opened" && wasHere) finish();
+    // The user tapped it, so it may take the place of anything but an answer.
+    // It must not take away that an answer may have gone through either.
+    if (data === "code" && !isSendingPairing && !isDisconnecting) {
+      const isWarning = isAnswering || isUnread || mayHaveArrived;
+      savedCode()
+        .then((code) => {
+          if (code && !isWarning) return reload();
+          tryRefresh();
+          return offerCode();
+        })
+        .catch(() => {});
+      return;
+    }
     tryRefresh();
   });
   document.addEventListener("visibilitychange", () => {
@@ -1411,8 +1557,14 @@ async function startApp() {
     cameBackAt = performance.now();
     tryRefresh();
   });
+  // The app was closed before the user typed it.
+  if (code?.isFirst) {
+    hasNewer = link !== null;
+    return showCodeStep(null);
+  }
   if (link) {
     const kind = await showBatch(link);
+    await offerCode();
     if (kind === "gone") await forgetLink(link).catch(() => {});
     return;
   }
@@ -1423,11 +1575,16 @@ async function startApp() {
   }
   if (host) {
     show("app", await idleView());
+    if (await savedAttempt()) awaitCode();
     // Only here, because the screens before this one come and go by themselves.
     return forgetMissed().catch(() => {});
   }
-  const unconfirmed = await unconfirmedHost();
-  show("app", unconfirmed ? unconfirmedView(unconfirmed) : pasteView("first"));
+  const attempt = await savedAttempt();
+  show(
+    "app",
+    attempt ? await unconfirmedView(attempt.host) : pasteView("first"),
+  );
+  if (attempt) awaitCode();
 }
 
 /** In the page's language, once it is known. */

@@ -40,6 +40,9 @@ function withStore(mode, use) {
 /** lata's requests expire after a day, so an older link leads nowhere. */
 const KEEP_MS = 25 * 60 * 60 * 1000;
 
+/** As long as lata's QR code works. */
+const CODE_MS = 15 * 60 * 1000;
+
 /** @returns {Promise<string | null>} The part of a link from the "#". */
 export async function latestLink() {
   /** @type {Saved | undefined} */
@@ -61,6 +64,15 @@ export const saveLink = (hash, at) =>
     saved.onsuccess = () => {
       if (saved.result?.at > at) return;
       store.put({ hash, at, savedAt: Date.now() }, "link");
+      // The user chose the code before this came. The newer one is first again.
+      const attempts = store.get("attempts");
+      attempts.onsuccess = () => {
+        const latest = attempts.result?.at(-1);
+        if (!latest?.code?.isFirst) return;
+        const { isFirst: _, ...code } = latest.code;
+        const others = attempts.result.slice(0, -1);
+        store.put([...others, { ...latest, code }], "attempts");
+      };
       // Only one request waits at a time, so the missed one no longer does.
       store.delete("missed");
     };
@@ -109,83 +121,169 @@ export const pairedHost = () =>
   withStore("readonly", (store) => store.get("host"));
 
 /**
- * The user's Mac may have accepted this pairing without the phone hearing of
- * it. An earlier pairing still counts until this one is confirmed.
+ * What the app keeps while the user connects this phone. An earlier connection
+ * still counts until lata confirms this one, because the user may give up.
  *
- * @returns {Promise<string | undefined>}
+ * @typedef {{ id: string, public_key: string }} Passkey
+ * @typedef {object} Attempt
+ * @property {string} host
+ * @property {string} id Of the pairing.
+ * @property {Passkey} passkey What lata's code must be for.
+ * @property {number} [startedAt]
+ * @property {{ digits: string, savedAt: number, isFirst?: boolean }} [code] `isFirst` is whether the user chose to see it before a request.
  */
-export const unconfirmedHost = () =>
-  withStore("readonly", (store) => store.get("unconfirmed"));
+
+/** Far more than anyone needs, but the list must end. */
+const MAX_ATTEMPTS = 5;
 
 /**
- * Runs before lata is asked. If it accepts, the key for disconnecting is out of
- * date, and lata would say that it doesn't know this phone. So the key is only
- * put aside, for if lata refuses. If the app never hears which it was, only a
- * test brings a key again.
+ * Changes the attempts that lata hasn't confirmed, the latest last. The user may
+ * start another before the phone hears that one worked.
  *
- * @param {string} host
- * @param {string} id Of this pairing.
+ * @param {(attempts: Attempt[]) => Attempt[]} change
  */
-export const saveUnconfirmedHost = (host, id) =>
+const changeAttempts = (change) =>
   withStore("readwrite", (store) => {
-    const waiting = store.get("unconfirmed");
-    const key = store.get("disconnect");
-    key.onsuccess = () => {
-      // lata may have accepted the one that is still waiting.
-      if (waiting.result !== undefined) store.delete("old_disconnect");
-      else if (key.result) store.put(key.result, "old_disconnect");
-      store.delete("disconnect");
-      store.put(host, "unconfirmed");
-      store.put(id, "expected");
-    };
-  });
-
-/** lata certainly refused, so the earlier connection is still the one. */
-export const forgetUnconfirmedHost = () =>
-  withStore("readwrite", (store) => {
-    const key = store.get("disconnect");
-    const old = store.get("old_disconnect");
-    old.onsuccess = () => {
-      // A test may have brought a newer one since.
-      if (old.result && !key.result) store.put(old.result, "disconnect");
-      store.delete("old_disconnect");
-      store.delete("unconfirmed");
+    const saved = store.get("attempts");
+    saved.onsuccess = () => {
+      store.put(change(saved.result ?? []).slice(-MAX_ATTEMPTS), "attempts");
     };
   });
 
 /**
- * lata said so, or sent a notification, which only a paired Mac can. Both can
- * happen, so the second changes nothing. Returns whether this was the first.
+ * The latest one, or the one for this pairing. After a day, lata's test won't arrive by itself any more, so
+ * the user has most likely given up. A test still confirms it then.
+ *
+ * @param {string} [id]
+ * @returns {Promise<Attempt | null>}
+ */
+export async function savedAttempt(id) {
+  /** @type {Attempt[] | undefined} */
+  const attempts = await withStore("readonly", (store) =>
+    store.get("attempts"),
+  );
+  const found =
+    id === undefined
+      ? attempts?.at(-1)
+      : attempts?.find((each) => each.id === id);
+  const isRecent = found && Date.now() - (found.startedAt ?? 0) < KEEP_MS;
+  return isRecent ? found : null;
+}
+
+/**
+ * Runs before lata is asked, because the app may be closed before it answers. If
+ * the user went back to an earlier QR code, that is the latest again, with its
+ * code.
+ *
+ * @param {Attempt} attempt
+ */
+export const saveAttempt = (attempt) =>
+  changeAttempts((attempts) => [
+    ...attempts.filter(({ id }) => id !== attempt.id),
+    {
+      ...attempts.find(({ id }) => id === attempt.id),
+      ...attempt,
+      startedAt: Date.now(),
+    },
+  ]);
+
+/** lata certainly didn't take it. @param {string} id */
+export const forgetAttempt = (id) =>
+  changeAttempts((attempts) => attempts.filter((each) => each.id !== id));
+
+/**
+ * Keeps the code for the user to type, only if lata got this phone's own passkey.
+ * Someone who saw the QR code could have put theirs in its place, and the user
+ * would connect that. Returns whether it was kept.
+ *
+ * @typedef {{ code: string, pairing: string, passkey: Passkey }} Code
+ * @param {Code} code
+ */
+export async function saveCode({ code, pairing, passkey }) {
+  let isKept = false;
+  await changeAttempts((attempts) => {
+    const latest = attempts.at(-1);
+    isKept =
+      latest?.id === pairing &&
+      latest.passkey.id === passkey.id &&
+      latest.passkey.public_key === passkey.public_key;
+    if (!latest || !isKept) return attempts;
+    const kept = { digits: code, savedAt: Date.now() };
+    return [...attempts.slice(0, -1), { ...latest, code: kept }];
+  });
+  return isKept;
+}
+
+/**
+ * The user chose to see the code, or something else. Otherwise the app shows
+ * whichever came last.
+ *
+ * @param {boolean} isFirst
+ */
+export const putCodeFirst = (isFirst) =>
+  changeAttempts((attempts) => {
+    const latest = attempts.at(-1);
+    if (!latest?.code) return attempts;
+    const code = { ...latest.code, isFirst };
+    return [...attempts.slice(0, -1), { ...latest, code }];
+  });
+
+/**
+ * The code to type on the Mac, whether to show it before a request, and whether
+ * the user chose to leave it.
+ *
+ * @returns {Promise<{ digits: string, isFirst: boolean, isLeft: boolean } | null>}
+ */
+export async function savedCode() {
+  const code = (await savedAttempt())?.code;
+  if (!code || Date.now() - code.savedAt >= CODE_MS) return null;
+  /** @type {Saved | undefined} */
+  const link = await withStore("readonly", (store) => store.get("link"));
+  const isLatest = !link?.hash || link.savedAt <= code.savedAt;
+  return {
+    digits: code.digits,
+    isFirst: code.isFirst ?? isLatest,
+    isLeft: code.isFirst === false,
+  };
+}
+
+/**
+ * lata sent a test, which only a connected phone gets. Returns whether that says
+ * that a new connection worked.
  *
  * @param {string} host
- * @param {string} [id] The pairing that it is about. Only a test says it.
+ * @param {string} id The pairing that it is about.
+ * @param {number} [connectedAt] When the user typed the code, by the Mac's clock.
  */
-export async function confirmHost(host, id) {
+export async function confirmHost(host, id, connectedAt = Infinity) {
   let isNew = false;
   await withStore("readwrite", (store) => {
-    // They finish in order, so this one is known when the next one is.
+    // They finish in order, so all are known when the last one is.
     const before = store.get("host");
-    const expected = store.get("expected");
-    const waiting = store.get("unconfirmed");
-    waiting.onsuccess = () => {
-      if (waiting.result !== host) return;
-      const isExpected = id !== undefined && id === expected.result;
-      // The same Mac may still be using the earlier pairing. Only a test for
-      // this one, or lata's reply, says otherwise.
-      if (before.result === host && !isExpected) return;
+    const link = store.get("link");
+    const saved = store.get("attempts");
+    saved.onsuccess = () => {
+      /** @type {Attempt[]} */
+      const attempts = saved.result ?? [];
+      const index = attempts.findIndex((each) => each.id === id);
+      // The same Mac may still be using the earlier pairing. Another one can't.
+      const isOther =
+        before.result !== host && attempts.some((each) => each.host === host);
+      if (index === -1 && !isOther) return;
       isNew = true;
-      // From an earlier pairing, perhaps with a Mac whose clock differs.
-      dropLink(store);
-      // The same Mac has the same account. But the key may be from before, and
-      // lata would say that it doesn't know that phone. A test brings a new one.
+      // One from the earlier connection needs a passkey that lata no longer
+      // takes. But a request can also arrive before the test does.
+      const { hash, at } = link.result ?? {};
+      const isOfThis = hash?.split("/")[1] === host && at >= connectedAt;
+      if (!isOfThis) dropLink(store);
+      // The same Mac has the same account.
       if (before.result !== host) store.delete("account");
-      // The clock of the Mac can differ from before, also with the same name.
-      if (before.result !== host || isExpected) store.delete("details_at");
-      if (isExpected) store.put(id, "connection");
-      else store.delete("connection");
+      store.delete("details_at");
+      // lata no longer knows it. The test brings a new one.
       store.delete("disconnect");
-      store.delete("old_disconnect");
-      store.delete("unconfirmed");
+      // The user may have started another since, which can still work.
+      store.put(index === -1 ? [] : attempts.slice(index + 1), "attempts");
+      store.put(id, "connection");
       store.put(host, "host");
     };
   });
@@ -229,30 +327,21 @@ export const savedDisconnectKey = async () =>
  * disconnected or connected again since. An older one has a key that lata no
  * longer knows.
  *
- * @typedef {{ host: string, at: number, account?: Account | null, disconnectKey?: DisconnectKey }} Details `at` is when lata sent it. Without an account, the saved one stays.
+ * @typedef {{ host: string, at: number, connectedAt?: number, account?: Account | null, disconnectKey?: DisconnectKey }} Details `at` is when lata sent it. Without an account, the saved one stays.
  * @param {Details} details
  */
 export const saveDetails = ({ host, at, account, disconnectKey }) =>
   withStore("readwrite", (store) => {
     // They finish in order, so all are known when the last one is.
     const connected = store.get("host");
-    const expected = store.get("expected");
     const connection = store.get("connection");
     const saved = store.get("details_at");
     saved.onsuccess = () => {
       if (connected.result !== host) return;
       const id = disconnectKey?.id;
-      const isExpected = id !== undefined && id === expected.result;
+      // An app from before this was kept doesn't know which it has.
       const isKnown = connection.result !== undefined;
-      if (isExpected && connection.result !== id) {
-        // The first from this pairing, so the time of others means nothing.
-        store.put(id, "connection");
-      } else if (
-        (isKnown && connection.result === expected.result && !isExpected) ||
-        saved.result > at
-      ) {
-        return;
-      }
+      if ((isKnown && connection.result !== id) || saved.result > at) return;
       store.put(at, "details_at");
       if (account) store.put(account, "account");
       if (account === null) store.delete("account");
@@ -281,10 +370,8 @@ export const forgetPairing = () =>
     store.delete("host");
     store.delete("account");
     store.delete("disconnect");
-    store.delete("old_disconnect");
     store.delete("details_at");
-    store.delete("expected");
+    store.delete("attempts");
     store.delete("connection");
     store.delete("test");
-    store.delete("unconfirmed");
   });

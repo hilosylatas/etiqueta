@@ -8,6 +8,9 @@ import type { Recipient, Text } from "../site/batch.js";
 import { createTexts, type Translation } from "../site/i18n.js";
 import en from "../site/locales/en.json" with { type: "json" };
 import type { Progress } from "../site/progress.js";
+import settings from "./fixtures/from-lata-disconnect.json" with {
+  type: "json",
+};
 
 export const HOST = "mac.example.com";
 
@@ -179,7 +182,14 @@ export const APP = `
 `;
 
 /** What lata sends in a test, so that the phone can disconnect itself. */
-export const DISCONNECT = { id: "d".repeat(43), key: "e".repeat(43) };
+export const DISCONNECT = {
+  id: settings.notification.disconnect.id,
+  key: "e".repeat(43),
+};
+
+/** Begins to connect the phone, as the page does before it asks lata. */
+export const attempt = (id: string, host = HOST) =>
+  JSON.stringify({ host, id, passkey: { id: "a", public_key: "b" } });
 
 /** With what the phone keeps once it is connected, for the page's console. */
 export const connected = (account: object | null, language = "en") => `
@@ -187,8 +197,8 @@ export const connected = (account: object | null, language = "en") => `
     async ([saved, { pushManager }]) => {
       await pushManager.subscribe({ applicationServerKey: new Uint8Array(65) });
       await saved.saveLanguage(${JSON.stringify(language)});
-      await saved.saveUnconfirmedHost(${JSON.stringify(HOST)}, "");
-      await saved.confirmHost(${JSON.stringify(HOST)});
+      await saved.saveAttempt(${attempt(DISCONNECT.id)});
+      await saved.confirmHost(${JSON.stringify(HOST)}, ${JSON.stringify(DISCONNECT.id)});
       const account = ${JSON.stringify(account)};
       if (account) {
         const disconnectKey = ${JSON.stringify(DISCONNECT)};
