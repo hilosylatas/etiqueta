@@ -1,9 +1,19 @@
 import { launch } from "./browser.ts";
-import { content, HOST, person, seal, senderContent } from "./helpers.ts";
+import {
+  account,
+  CONNECTED_APP,
+  connected,
+  content,
+  HOST,
+  person,
+  seal,
+  senderContent,
+} from "./helpers.ts";
 
 // Opens the page in Chrome with made-up texts, without a server or network. With
 // "sender", it shows a sender to allow instead, and with "allow", a text to
-// someone whom the user can allow. A language can follow, such as "batch es".
+// someone whom the user can allow. "settings" shows the app on a connected phone,
+// whose account is in its settings. A language can follow, such as "batch es".
 
 const [kind = "", language] = process.argv.slice(2);
 const expires_at = new Date(Date.now() + 86_400_000).toISOString();
@@ -43,7 +53,14 @@ const allow = seal({ ...content(), expires_at, offers_allow: true, language });
 
 const shown = { sender, allow }[kind] ?? batch;
 const chrome = await launch({ headless: false });
-await chrome.open(shown.hash, () => ({ status: 200, body: shown.sealed }));
+if (kind === "settings") {
+  const page = await chrome.open("", () => null, { before: CONNECTED_APP });
+  await page.until("document.querySelector('main:not([aria-busy]) h1')");
+  await page.evaluate(connected(account, language));
+  await page.evaluate("void location.reload()");
+} else {
+  await chrome.open(shown.hash, () => ({ status: 200, body: shown.sealed }));
+}
 console.log("Quit this Chrome, or press Ctrl-C, when you're done.");
 process.once("SIGINT", () => chrome.close());
 await chrome.closed;

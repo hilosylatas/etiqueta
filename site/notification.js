@@ -2,6 +2,7 @@
 import { readLink } from "./batch.js";
 
 /** @import { Texts } from "./i18n.js" */
+/** @import { Account, Details } from "./saved.js" */
 
 /** The versions of the notification, which are also those of its link. */
 const BATCH_VERSION = 2;
@@ -10,6 +11,53 @@ const SENDER_VERSION = 3;
 /** What lata uses. An older one doesn't say. @param {any} message */
 export const languageOf = (message) =>
   typeof message?.language === "string" ? message.language : null;
+
+/** Far more than lata sends. */
+const MAX_LENGTH = 300;
+const MAX_ADDRESSES = 20;
+
+const TOKEN = /^[\w-]{43}$/;
+
+/** @param {any} account @returns {account is Account} */
+function isAccount(account) {
+  const { name, addresses } = account ?? {};
+  const isText = (/** @type {unknown} */ value) =>
+    typeof value === "string" && value !== "" && value.length <= MAX_LENGTH;
+  return (
+    (name === null || isText(name)) &&
+    Array.isArray(addresses) &&
+    addresses.length <= MAX_ADDRESSES &&
+    addresses.every(isText) &&
+    (name !== null || addresses.length > 0)
+  );
+}
+
+/**
+ * What a test brings for the settings. Null if it brings nothing, such as from
+ * an older lata. What makes no sense is left out, as if lata hadn't said it.
+ *
+ * @param {any} message
+ * @returns {Details | null}
+ */
+export function detailsOf(message) {
+  if (message?.test !== true || !Number.isInteger(message.at)) return null;
+  const { host, at, account } = message;
+  if (typeof host !== "string") return null;
+  const { id, key } = message.disconnect ?? {};
+  const hasKey = [id, key].every(
+    (each) => typeof each === "string" && TOKEN.test(each),
+  );
+  return {
+    host,
+    at,
+    // Null means that the user no longer has one.
+    ...(account === null ? { account } : {}),
+    ...(isAccount(account)
+      ? { account: { name: account.name, addresses: account.addresses } }
+      : {}),
+    ...(hasKey ? { disconnectKey: { id, key } } : {}),
+  };
+}
 
 /**
  * What to show for a notification from lata, and the link to keep. It must

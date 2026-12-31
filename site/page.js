@@ -8,17 +8,29 @@ import {
 } from "./answer.js";
 import { openBatch, readLink } from "./batch.js";
 import { createTexts, TextError } from "./i18n.js";
-import { createPasskey, readPairing, sendPairing, subscribe } from "./pair.js";
+import {
+  createPasskey,
+  disconnect,
+  pairingId,
+  readPairing,
+  sendPairing,
+  subscribe,
+  unsubscribe,
+} from "./pair.js";
 import { askProgress, finalText, progressText } from "./progress.js";
 import {
   confirmHost,
   forgetLink,
+  forgetMissed,
   forgetPairing,
   forgetTest,
   forgetUnconfirmedHost,
+  hasMissed,
   hasTest,
   latestLink,
   pairedHost,
+  savedAccount,
+  savedDisconnectKey,
   savedLanguage,
   saveUnconfirmedHost,
   unconfirmedHost,
@@ -373,7 +385,21 @@ const untilNextQuestion = () =>
 
 /** Whether an answer is being signed or sent. */
 let isAnswering = false;
-/** A newer batch came, but the user hasn't seen what became of this one. */
+/** Whether a passkey is being made and sent to lata, to connect the phone. */
+let isSendingPairing = false;
+/** Whether something arrived while the phone was connecting or disconnecting. */
+let hasSkipped = false;
+/** Looks for what arrived. The app sets it. */
+let refreshNow = () => {};
+
+/** Once connecting or disconnecting is done, and the user can see the result. */
+function catchUp() {
+  if (!hasSkipped) return;
+  hasSkipped = false;
+  refreshNow();
+}
+
+/** A newer batch came, but the user hasn't finished with what is shown. */
 let hasNewer = false;
 /**
  * Whether the page has said something new since the user last left, such as what
@@ -386,9 +412,14 @@ function offerNewer() {
   announceNewer();
   if (main.querySelector(".newer")) return;
   const action = {
-    label: t("page.showNewer"),
+    label: t(isConnecting() ? "page.showRequest" : "page.showNewer"),
     // Otherwise the user could miss that their answer may have gone through.
-    act: async () => (isAnswering ? t("page.waitForAnswer") : reload()),
+    act: async () => {
+      if (isAnswering) return t("page.waitForAnswer");
+      // Loading the page again would lose lata's reply.
+      if (isSendingPairing || isDisconnecting) return t("page.working");
+      reload();
+    },
   };
   main.append(element("div", actionsView([action]), "newer"));
 }
@@ -400,8 +431,14 @@ function offerNewer() {
 function announceNewer() {
   // Setting it again could repeat it.
   if (document.hidden || notice.textContent) return;
-  notice.textContent = t("page.newerWaiting");
+  notice.textContent = t(
+    isConnecting() ? "page.requestWaiting" : "page.newerWaiting",
+  );
 }
+
+/** Whether the user is connecting or disconnecting, where no request is shown. */
+const isConnecting = () =>
+  ["pairing", "disconnecting"].includes(main.className);
 
 /**
  * Nothing may replace the page until the user knows the result. Otherwise they
@@ -690,8 +727,12 @@ const TITLES = {
   sender: "page.senderPage",
   progress: "page.progressPage",
   done: "page.donePage",
-  pairing: "page.pairPage",
-  paired: "page.pairedPage",
+  pairing: "page.connectPage",
+  paired: "page.connectedPage",
+  settings: "page.settings",
+  disconnecting: "page.settings",
+  disconnected: "page.disconnectedTitle",
+  unproven: "page.disconnectedTitle",
 };
 
 /** @returns {{ label: string, className?: string, act: () => Promise<string | void> }} */
@@ -713,8 +754,8 @@ function problemView(kind) {
   // Otherwise the app would be stuck if that hilo never comes back.
   if (kind === "try_again" && isInstalled) {
     view.push(
-      element("p", t("page.pairAgainMoved"), "quiet"),
-      ...actionsView([pairAgainAction()]),
+      element("p", t("page.connectAgainMoved"), "quiet"),
+      ...actionsView([connectAgainAction()]),
     );
   }
   // Loading the page again would forget that an answer may have arrived, and
@@ -862,12 +903,24 @@ function installView() {
   ];
 }
 
-/** The first step in the app, because it can't see what the browser opened. */
-function pasteView() {
+/** Leaves the steps for connecting. Whatever is still connected stays so. */
+const backAction = () => ({
+  label: t("page.back"),
+  className: "secondary",
+  act: async () => reload(),
+});
+
+/**
+ * The first step in the app, because it can't see what the browser opened.
+ *
+ * @param {"first" | "again" | "other"} reason
+ */
+function pasteView(reason) {
   return [
-    element("h1", t("page.pairTitle")),
+    element("h1", t("page.connectTitle")),
+    ...(reason === "other" ? [element("p", t("page.connectOtherNote"))] : []),
     element("p", t("page.pasteText")),
-    element("p", "npm run phone -- pair mac.example.com", "code"),
+    element("p", "npm run phone -- connect mac.example.com", "code"),
     element("p", t("page.pasteCopied", { button: t("page.paste") })),
     ...actionsView([
       {
@@ -877,17 +930,30 @@ function pasteView() {
           if (!pairing) {
             return t("page.linkAgain", { button: t("page.copy") });
           }
-          show("pairing", notificationsView(pairing));
+          await showStep(notificationsView(pairing));
         },
       },
+      ...(reason === "first" ? [] : [backAction()]),
     ]),
   ];
 }
 
-const pairAgainAction = () => ({
-  label: t("page.pairAgain"),
+/**
+ * Keeps offering a request that came during an earlier step.
+ *
+ * @param {Node[]} view
+ * @param {"pairing" | "disconnecting"} [kind]
+ */
+async function showStep(view, kind = "pairing") {
+  show(kind, view);
+  // Connecting to another account forgets what the old one asked.
+  if (hasNewer && (await latestLink().catch(() => null))) offerNewer();
+}
+
+const connectAgainAction = () => ({
+  label: t("page.connectAgain"),
   className: "secondary",
-  act: async () => show("pairing", pasteView()),
+  act: () => showStep(pasteView("again")),
 });
 
 /** Each step needs its own tap, or iOS doesn't ask. @param {Pairing} pairing */
@@ -910,9 +976,10 @@ function notificationsView(pairing) {
           if (!subscription) {
             return t("page.notificationsOff");
           }
-          show("pairing", passkeyView(pairing, subscription));
+          await showStep(passkeyView(pairing, subscription));
         },
       },
+      backAction(),
     ]),
   ];
 }
@@ -926,6 +993,8 @@ function notificationsView(pairing) {
 const credentials = new Map();
 
 const TEST_COMMAND = "npm run phone -- test";
+const STATUS_COMMAND = "npm run phone -- status";
+const REMOVE_COMMAND = "npm run phone -- remove";
 
 /** Whether the app is waiting to hear that it is paired. */
 let awaitsHost = false;
@@ -941,50 +1010,60 @@ function passkeyView(pairing, subscription) {
       {
         label: t("page.createPasskey"),
         act: async () => {
-          const credential =
-            credentials.get(host) ?? (await createPasskey(pairing));
-          credentials.set(host, credential);
-          // Before sending, because the reply may never arrive. The app may
-          // also be closed by then. A notification can confirm it later.
-          await saveUnconfirmedHost(host);
-          awaitsHost = true;
-          const { kind } = await sendPairing(pairing, {
-            subscription,
-            credential,
-          });
-          if (kind === "done") {
-            awaitsHost = false;
-            // It is paired even if this fails.
-            await confirmHost(host).catch(() => {});
-            show("paired", [
-              element("h1", t("page.pairedTitle")),
-              element("p", t("page.pairedText")),
-            ]);
-            return;
-          }
-          if (kind === "unknown") mayBePaired = true;
-          const isFinal = kind === "gone" || kind === "refused";
-          if (mayBePaired && isFinal) {
-            return t("page.codeStopped", {
-              command: TEST_COMMAND,
-              button: t("page.useNewCode"),
+          isSendingPairing = true;
+          try {
+            const credential =
+              credentials.get(host) ?? (await createPasskey(pairing));
+            credentials.set(host, credential);
+            // Before sending, because the reply may never arrive. The app may
+            // also be closed by then. A notification can confirm it later.
+            const id = await pairingId(pairing);
+            await saveUnconfirmedHost(host, id);
+            awaitsHost = true;
+            const { kind } = await sendPairing(pairing, {
+              subscription,
+              credential,
             });
+            if (kind === "done") {
+              awaitsHost = false;
+              // It is paired even if this fails.
+              await confirmHost(host, id).catch(() => {});
+              // Offered in an earlier step, and gone or said to be missed now.
+              hasNewer = false;
+              show("paired", [
+                element("h1", t("page.connectedTitle")),
+                element("p", t("page.connectedText")),
+                ...(await missedView()),
+              ]);
+              return;
+            }
+            if (kind === "unknown") mayBePaired = true;
+            const isFinal = kind === "gone" || kind === "refused";
+            if (mayBePaired && isFinal) {
+              return t("page.codeStopped", {
+                command: TEST_COMMAND,
+                button: t("page.useNewCode"),
+              });
+            }
+            if (mayBePaired) {
+              return t("page.mayBeConnected");
+            }
+            // This phone certainly isn't paired with that code.
+            awaitsHost = false;
+            await forgetUnconfirmedHost().catch(() => {});
+            return isFinal
+              ? t("page.codeRefused", { button: t("page.useNewCode") })
+              : t("page.unreachable");
+          } finally {
+            isSendingPairing = false;
+            catchUp();
           }
-          if (mayBePaired) {
-            return t("page.mayBePaired");
-          }
-          // This phone certainly isn't paired with that code.
-          awaitsHost = false;
-          await forgetUnconfirmedHost().catch(() => {});
-          return isFinal
-            ? t("page.codeRefused", { button: t("page.useNewCode") })
-            : t("page.unreachable");
         },
       },
       {
         label: t("page.useNewCode"),
         className: "secondary",
-        act: async () => show("pairing", pasteView()),
+        act: () => showStep(pasteView("again")),
       },
     ]),
   ];
@@ -1000,24 +1079,214 @@ async function canNotify() {
   }
 }
 
-/** @param {string} host */
-const workingView = (host) => [
+const workingView = () => [
   element("h1", t("page.workingTitle")),
-  element("p", sentence("page.workingText", { host: isolated(host) })),
+  element("p", t("page.workingText")),
 ];
 
-/** @param {string} host */
-async function idleView(host) {
-  const isOn = await canNotify();
+/** Says so if connecting again dropped a request, which needs the old passkey. */
+const missedView = async () =>
+  (await hasMissed().catch(() => false))
+    ? [element("p", t("page.missedRequest"))]
+    : [];
+
+async function idleView() {
+  const missed = await missedView();
+  const settings = {
+    label: t("page.settings"),
+    className: "link",
+    act: showSettings,
+  };
+  if (await canNotify()) {
+    return [
+      element("h1", t("page.idleTitle")),
+      ...missed,
+      ...actionsView([settings]),
+    ];
+  }
   return [
-    element("h1", isOn ? t("page.idleTitle") : t("page.idleOffTitle")),
+    element("h1", t("page.idleOffTitle")),
+    element("p", t("page.idleOffText")),
+    ...missed,
+    ...actionsView([connectAgainAction(), settings]),
+  ];
+}
+
+/** Whose account the phone is connected to, and how to change that. */
+async function showSettings() {
+  const { signal } = shown;
+  const [host, account] = await Promise.all([pairedHost(), savedAccount()]);
+  // The user may have tapped something else since.
+  if (signal.aborted) return;
+  if (!host) return reload();
+  const { name, addresses } = account ?? { name: null, addresses: [] };
+  const accountView = account
+    ? [
+        element("p", t("page.accountIntro")),
+        ...(name ? [element("p", [isolated(name)], "to who")] : []),
+        ...addresses.map((address) =>
+          element("p", [isolated(formatSender(address))], "address"),
+        ),
+      ]
+    : [
+        element("p", t("page.accountUnknown")),
+        element("p", TEST_COMMAND, "code"),
+      ];
+  show("settings", [
+    element("h1", t("page.settings")),
+    ...accountView,
     element(
       "p",
-      isOn
-        ? sentence("page.idleText", { host: isolated(host) })
-        : t("page.idleOffText"),
+      sentence("page.connectedThrough", { host: isolated(host) }),
+      "quiet",
     ),
-    ...actionsView([pairAgainAction()]),
+    ...actionsView([
+      {
+        label: t("page.connectOther"),
+        className: "secondary",
+        act: () => showStep(pasteView("other")),
+      },
+      {
+        label: t("page.disconnect"),
+        className: "secondary",
+        act: async () => show("disconnecting", disconnectView(host)),
+      },
+      backAction(),
+    ]),
+  ]);
+}
+
+/** Nothing may load the page again halfway. */
+let isDisconnecting = false;
+
+/**
+ * Asks lata to remove this phone, unless there is no key to ask with. Returns
+ * whether lata proved that it did, or what went wrong.
+ *
+ * @param {string} host
+ * @param {import("./saved.js").DisconnectKey | null} key
+ */
+async function disconnectPhone(host, key) {
+  isDisconnecting = true;
+  try {
+    const kind = key ? (await disconnect(host, key)).kind : "gone";
+    // "gone" is also what lata says if its first reply was lost, or if the user
+    // removed the phone on the Mac.
+    if (key && kind !== "done" && kind !== "gone") {
+      await showStep(failedView(host, key), "disconnecting");
+      return;
+    }
+    const isProven = kind === "done";
+    // Otherwise notifications could go on for a phone that says it is
+    // disconnected.
+    if (!(await unsubscribe(workerReady)) && !isProven) {
+      return t("page.disconnectOnlyFailed");
+    }
+    await forgetPairing();
+    await forgetMissed();
+    hasNewer = false;
+    showDisconnected(isProven);
+  } finally {
+    isDisconnecting = false;
+    catchUp();
+  }
+}
+
+/** @param {boolean} isProven Without lata's proof, hilo could have made it up. */
+function showDisconnected(isProven) {
+  // The second stays when the user comes back, because it says what to do on
+  // the Mac.
+  show(isProven ? "disconnected" : "unproven", [
+    element("h1", t("page.disconnectedTitle")),
+    element("p", t("page.disconnectedText")),
+    ...(isProven
+      ? []
+      : [
+          element(
+            "p",
+            t("page.disconnectedCheck", { command: REMOVE_COMMAND }),
+          ),
+          element("p", STATUS_COMMAND, "code"),
+        ]),
+    ...actionsView([connectAgainAction()]),
+  ]);
+}
+
+/** Asks first, because connecting again takes the Mac. @param {string} host */
+function disconnectView(host) {
+  return [
+    element("h1", t("page.disconnectTitle")),
+    element("p", t("page.disconnectText")),
+    element("p", t("page.disconnectLost")),
+    element("p", REMOVE_COMMAND, "code"),
+    ...actionsView([
+      {
+        label: t("page.disconnect"),
+        act: async () => {
+          const key = await savedDisconnectKey();
+          if (key) return disconnectPhone(host, key);
+          await showStep(noKeyView(host), "disconnecting");
+        },
+      },
+      backAction(),
+    ]),
+  ];
+}
+
+/**
+ * The Mac didn't answer, or something else did. It may be gone for good, and the
+ * phone mustn't be stuck with it.
+ *
+ * @param {string} host
+ * @param {import("./saved.js").DisconnectKey} key
+ */
+function failedView(host, key) {
+  return [
+    element("h1", t("page.disconnectFailedTitle")),
+    element("p", t("page.disconnectFailed")),
+    element("p", t("page.disconnectMacGone")),
+    ...actionsView([
+      {
+        label: t("page.tryAgain"),
+        act: () => disconnectPhone(host, key),
+      },
+      {
+        label: t("page.disconnectOnly"),
+        className: "secondary",
+        act: () => disconnectPhone(host, null),
+      },
+      backAction(),
+    ]),
+  ];
+}
+
+/**
+ * A test brings the key. That can't help if the Mac no longer knows this phone,
+ * or if lata is too old, so the user can go on without the Mac.
+ *
+ * @param {string} host
+ */
+function noKeyView(host) {
+  return [
+    element("h1", t("page.disconnectTitle")),
+    element("p", t("page.disconnectNeedsTest")),
+    element("p", TEST_COMMAND, "code"),
+    element("p", t("page.disconnectNoHelp")),
+    ...actionsView([
+      {
+        label: t("page.tryAgain"),
+        act: async () => {
+          const key = await savedDisconnectKey();
+          return key ? disconnectPhone(host, key) : t("page.disconnectNoTest");
+        },
+      },
+      {
+        label: t("page.disconnectOnly"),
+        className: "secondary",
+        act: () => disconnectPhone(host, null),
+      },
+      backAction(),
+    ]),
   ];
 }
 
@@ -1029,7 +1298,7 @@ function unconfirmedView(host) {
     element("p", sentence("page.unconfirmedText", { host: isolated(host) })),
     element("p", TEST_COMMAND, "code"),
     element("p", t("page.unconfirmedElse")),
-    ...actionsView([pairAgainAction()]),
+    ...actionsView([connectAgainAction()]),
   ];
 }
 
@@ -1090,7 +1359,7 @@ async function startApp() {
   const finish = () => {
     if (isAnswering) return;
     isUnread = false;
-    isFinished ||= ["done", "paired"].includes(main.className);
+    isFinished ||= ["done", "paired", "disconnected"].includes(main.className);
   };
   const refresh = async () => {
     const [latest, isTested, unconfirmed] = await Promise.all([
@@ -1105,20 +1374,31 @@ async function startApp() {
     const isIdle = ["app", "paired"].includes(main.className);
     // Texts are still going out, or some weren't sent.
     const isFollowing = main.className === "progress";
+    // A notification said that the phone is connected after all.
+    const isConfirmed = awaitsHost && !unconfirmed;
+    if (isDisconnecting || isSendingPairing) {
+      hasSkipped = true;
+      return;
+    }
     if (isAnswering) hasNewer ||= isNewer;
-    else if (isNewer && (isUnread || hasNewer || isFollowing)) {
+    else if (isConfirmed) reload();
+    else if (
+      isNewer &&
+      (isUnread || hasNewer || isFollowing || isConnecting())
+    ) {
       hasNewer = true;
       offerNewer();
-    } else if (
-      isNewer ||
-      isFinished ||
-      (isIdle && isTested) ||
-      (awaitsHost && !unconfirmed)
-    ) {
+    } else if (isNewer || isFinished || (isIdle && isTested)) {
       reload();
+    } else if (main.className === "settings" && isTested) {
+      // The user may have just run it to have the account shown here.
+      showSettings()
+        .then(forgetTest)
+        .catch(() => {});
     }
   };
   const tryRefresh = () => refresh().catch(() => {});
+  refreshNow = tryRefresh;
   navigator.serviceWorker.addEventListener("message", ({ data }) => {
     // A tap can also bring the app back. Then the user hasn't seen it yet.
     const wasHere =
@@ -1139,11 +1419,15 @@ async function startApp() {
   const host = await pairedHost();
   if (host && (await hasTest())) {
     await forgetTest();
-    return show("paired", workingView(host));
+    return show("paired", [...workingView(), ...(await missedView())]);
   }
-  if (host) return show("app", await idleView(host));
+  if (host) {
+    show("app", await idleView());
+    // Only here, because the screens before this one come and go by themselves.
+    return forgetMissed().catch(() => {});
+  }
   const unconfirmed = await unconfirmedHost();
-  show("app", unconfirmed ? unconfirmedView(unconfirmed) : pasteView());
+  show("app", unconfirmed ? unconfirmedView(unconfirmed) : pasteView("first"));
 }
 
 /** In the page's language, once it is known. */

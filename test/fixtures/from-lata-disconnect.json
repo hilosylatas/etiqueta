@@ -1,0 +1,25 @@
+{
+  "notification": {
+    "test": true,
+    "at": 1893553445000,
+    "host": "mac.example.com",
+    "language": "en-US",
+    "disconnect": {
+      "id": "OS0kJh5dwo6basGhr9enF3fRCY-8nkisXqkcGDrLlQU",
+      "key": "mD_lsscBUVV92Nb8U8d7rsF8U-cu1tx1RXjkmKGWwBs"
+    },
+    "account": {
+      "name": "Sam Example",
+      "addresses": ["+16175550109", "sam@example.com"]
+    }
+  },
+  "cancel": {
+    "action": "cancel",
+    "proof": "JAXdexFfUWpRxibIVamI0amaUd-eBsbiAB4amG4gFy4"
+  },
+  "disconnected": {
+    "result": "cancelled",
+    "count": 1,
+    "proof": "XBc6ZJn-xauIxEMsrkNIlbnwqdA0rKVorIgF8CWnNT8"
+  }
+}

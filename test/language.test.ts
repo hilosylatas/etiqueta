@@ -6,6 +6,9 @@ import { TRANSLATIONS } from "../site/i18n.js";
 import en from "../site/locales/en.json" with { type: "json" };
 import { type Hilo, hasChrome, launch } from "./browser.ts";
 import {
+  APP,
+  CONNECTED_APP,
+  connected,
   content,
   HOST,
   marked,
@@ -39,15 +42,6 @@ const holding =
     answer === undefined
       ? { status: 200, body: batch.sealed }
       : { status: 200, body: resultFor(batch, "cancelled", 1) };
-
-/** Makes the page think that it was opened from the Home Screen. */
-const APP = `
-  Object.defineProperty(navigator, "standalone", { value: true });
-  Object.defineProperty(navigator, "serviceWorker", { value: Object.assign(
-    new EventTarget(),
-    { register: async () => {}, ready: new Promise(() => {}) },
-  ) });
-`;
 
 const LANG = "document.documentElement.lang";
 /** What the page itself says, a line each. Not what others wrote, or commands. */
@@ -166,11 +160,11 @@ describe("the language, in Chrome", { skip }, () => {
 
   test("the app remembers the language that lata used last", async () => {
     const page = await chrome.open("", () => null, { files, before: APP });
-    await page.heading("Pair this phone");
+    await page.heading("Connect this phone");
     await page.evaluate(
       `import("./saved.js").then(({ saveLanguage }) => saveLanguage("es-MX")).then(() => location.reload())`,
     );
-    await page.heading("«Pair this phone»");
+    await page.heading("«Connect this phone»");
     await assertAllMarked(page);
     assert.equal(await page.evaluate(LANG), "es-MX");
   });
@@ -222,6 +216,64 @@ describe("the language, in Chrome", { skip }, () => {
         assert.deepEqual(page.problems, []);
       }
     }
+  });
+
+  test("so does the app, in every language", async () => {
+    // Long, as a real email can be, and with nowhere to break the line.
+    const long = {
+      name: "Maximiliana Example-Longname",
+      addresses: ["+16175550109", `${"sam".repeat(20)}@example.com`],
+    };
+    await Promise.all(
+      Object.entries(TRANSLATIONS).map(async ([language, { page: titles }]) => {
+        const page = await chrome.open("", () => ({ status: 404 }), {
+          before: CONNECTED_APP,
+          languages: language,
+        });
+        const check = async (heading = "") => {
+          await page.heading(heading);
+          const width = "document.documentElement.scrollWidth";
+          assert.equal(
+            await page.evaluate(width),
+            320,
+            `${language}: ${heading}`,
+          );
+        };
+        const tap = (label = "") =>
+          page.evaluate(
+            `void [...document.querySelectorAll("button")].find((each) => each.textContent === ${JSON.stringify(label)}).click()`,
+          );
+        await page.heading(titles?.connectTitle ?? "");
+        await page.resize(320);
+        await page.until("innerWidth === 320");
+        await check(titles?.connectTitle);
+        await page.evaluate(connected(long, language));
+        await page.evaluate("void location.reload()");
+        await check(titles?.idleTitle);
+        await tap(titles?.settings);
+        await check(titles?.settings);
+        await tap(titles?.connectOther);
+        await check(titles?.connectTitle);
+        await tap(titles?.back);
+        await check(titles?.idleTitle);
+        await tap(titles?.settings);
+        await check(titles?.settings);
+        await tap(titles?.disconnect);
+        await check(titles?.disconnectTitle);
+        // Without a key, which is the longer way.
+        await page.evaluate(
+          `import("./saved.js").then(({ saveUnconfirmedHost }) => saveUnconfirmedHost("x.example.com", "")).then(() => {})`,
+        );
+        await tap(titles?.disconnect);
+        await page.until(
+          `document.body.innerText.includes(${JSON.stringify(titles?.disconnectOnly)})`,
+        );
+        await check(titles?.disconnectTitle);
+        await tap(titles?.disconnectOnly);
+        await check(titles?.disconnectedTitle);
+        assert.deepEqual(page.problems, []);
+      }),
+    );
   });
 
   /** The titles of what is there for browsers that can't run the page. */
