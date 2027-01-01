@@ -2008,7 +2008,7 @@ describe("the app, in Chrome", { skip }, () => {
       window.isOpen = ${isOpen};
       if (!window.worker) {
         window.worker = Object.assign(new EventTarget(), {
-          registration: { showNotification: async () => {} },
+          registration: { showNotification: async (_, options) => { window.latestShown = options; } },
           clients: { matchAll: async () => !window.isOpen ? [] : [{ postMessage: (data) =>
             navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data })) }] },
         });
@@ -2812,12 +2812,15 @@ describe("the app, in Chrome", { skip }, () => {
 
   /** The user taps the notification that brought the code. */
   const tapCode = (page: Page) =>
+    tapNotification(page, `{ tag: "code", data: "code" }`);
+  /** The one that was shown last, unless it is another. */
+  const tapNotification = (page: Page, shown = "window.latestShown") =>
     page.evaluate(`(() => {
       const client = { postMessage: (data) =>
         navigator.serviceWorker.dispatchEvent(new MessageEvent("message", { data })), focus() {} };
       window.worker.clients.matchAll = async () => [client];
       const event = new Event("notificationclick");
-      event.notification = { tag: "code", close() {} };
+      event.notification = { ...${shown}, close() {} };
       let done;
       event.waitUntil = (promise) => { done = promise; };
       window.worker.dispatchEvent(event);
@@ -2829,6 +2832,353 @@ describe("the app, in Chrome", { skip }, () => {
     pairing,
     passkey: { id: "a", public_key: "b" },
   });
+
+  test("the user can go back from the code, and from waiting for it", async () => {
+    const { page, connect, code } = await codeApp();
+    await connect();
+    await tap(page, "Back");
+    await page.heading("This phone may be connected");
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+    await tap(page, "Back");
+    await page.heading("This phone may be connected");
+    await tap(page, "Show the code");
+    await page.heading("3. Type this code on your Mac");
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("a test from the earlier connection leaves the code, which still works", async () => {
+    const id = "n".repeat(43);
+    const page = await connectedApp();
+    await begin(page, id);
+    await push(page, codeFor(id), false);
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+    await push(page, settings.notification);
+    await comeBack(page);
+    await pause();
+    await page.heading("3. Type this code on your Mac");
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+  });
+
+  test("tapping an old code doesn't hide that the phone is connected", async () => {
+    const { page, connect, code } = await codeApp();
+    await connect();
+    await push(page, code());
+    await page.heading("3. Type this code on your Mac");
+    await push(page, connectedTest, false);
+    await tapCode(page);
+    await page.heading("Notifications work");
+  });
+
+  for (const isReplaced of [false, true]) {
+    test(`the Mac can stop before its reply arrives: ${isReplaced ? "another phone" : "stopped"}`, async () => {
+      const { page, prepare } = await codeApp();
+      await prepare();
+      // The message comes between saving the attempt and lata's reply.
+      const news = { ...stopped(confirming.id), another: isReplaced };
+      await push(page, { test: false }, false);
+      await page.evaluate(`(() => {
+        const real = window.fetch;
+        window.fetch = async (...args) => {
+          const reply = await real(...args);
+          const event = new Event("push");
+          event.data = { json: () => (${JSON.stringify(news)}) };
+          let done;
+          event.waitUntil = (promise) => { done = promise; };
+          window.worker.dispatchEvent(event);
+          await done;
+          return reply;
+        };
+      })()`);
+      await tap(page, "Create a passkey");
+      await page.heading(
+        isReplaced ? "Your Mac connected another phone" : "Connect this phone",
+      );
+      assert.deepEqual(page.problems, []);
+    });
+  }
+
+  /** The user stopped on the Mac, or ran out of time or tries. */
+  const stopped = (pairing: string) => ({
+    stopped: true,
+    pairing,
+    language: "en-US",
+  });
+
+  for (const isOpen of [true, false]) {
+    test(`the code goes away once the Mac stops waiting: ${isOpen ? "open" : "closed"}`, async () => {
+      const id = "n".repeat(43);
+      const page = await connectedApp();
+      await begin(page, id);
+      await push(page, codeFor(id), false);
+      await page.evaluate("void location.reload()");
+      await page.heading("3. Type this code on your Mac");
+      // It is about another attempt.
+      await push(page, stopped("o".repeat(43)));
+      await pause();
+      await page.heading("3. Type this code on your Mac");
+      await push(page, stopped(id), isOpen);
+      if (!isOpen) await page.evaluate("void location.reload()");
+      await page.heading("Nothing to approve");
+      assert.ok(
+        !(
+          await page.evaluate("document.querySelector('main').textContent")
+        ).includes("Show the code"),
+      );
+      assert.equal(await waitsFor(page), null);
+      // One that was still on its way doesn't bring it back.
+      await push(page, codeFor(id));
+      await pause();
+      await page.heading("Nothing to approve");
+      assert.deepEqual(page.problems, []);
+    });
+  }
+
+  test("a phone that wasn't connected starts again once the Mac stops waiting", async () => {
+    const { page, connect } = await codeApp();
+    await connect();
+    await push(page, stopped(confirming.id));
+    await page.heading("Connect this phone");
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("the Mac stopping leaves an earlier attempt alone, but not its code on the screen", async () => {
+    const [earlier, id] = ["o".repeat(43), "n".repeat(43)];
+    const page = await connectedApp();
+    await begin(page, earlier);
+    await push(page, codeFor(earlier), false);
+    await begin(page, id);
+    await push(page, codeFor(id), false);
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+    await push(page, stopped(id));
+    await page.heading("Nothing to approve");
+    assert.equal(await waitsFor(page), HOST);
+  });
+
+  for (const isOpen of [true, false]) {
+    test(`warns if the Mac connected another phone: ${isOpen ? "open" : "closed"}`, async () => {
+      const id = "n".repeat(43);
+      const page = await connectedApp();
+      await begin(page, id);
+      await push(page, codeFor(id), false);
+      await page.evaluate("void location.reload()");
+      await page.heading("3. Type this code on your Mac");
+      await push(page, { ...stopped(id), another: true }, isOpen);
+      if (!isOpen) await page.evaluate("void location.reload()");
+      const title = "Your Mac connected another phone";
+      await page.heading(title);
+      // The earlier connection is over too.
+      assert.equal(await saved(page, "pairedHost"), null);
+      // It stays, also after looking at the steps for a new QR code.
+      await page.evaluate("void location.reload()");
+      await page.heading(title);
+      await tap(page, "Connect again");
+      await page.heading("Connect this phone");
+      await comeBack(page);
+      await pause();
+      await page.heading("Connect this phone");
+      await tap(page, "Back");
+      await page.heading(title);
+      // Until this one is connected.
+      const next = "m".repeat(43);
+      await begin(page, next);
+      const test = {
+        ...connectedTest,
+        disconnect: { ...connectedTest.disconnect, id: next },
+      };
+      await push(page, test);
+      await page.heading("Notifications work");
+      await page.evaluate("void location.reload()");
+      await page.heading("Nothing to approve");
+      // One that was late says nothing about the new connection.
+      await push(page, { ...stopped(id), another: true });
+      await pause();
+      await page.heading("Nothing to approve");
+      assert.deepEqual(page.problems, []);
+    });
+  }
+
+  for (const isReplaced of [false, true]) {
+    test(`an earlier code doesn't take the place of news about the latest: ${isReplaced ? "another phone" : "stopped"}`, async () => {
+      const [earlier, id] = ["o".repeat(43), "n".repeat(43)];
+      const title = isReplaced
+        ? "Your Mac connected another phone"
+        : "Nothing to approve";
+      const page = await connectedApp();
+      await begin(page, earlier);
+      await push(page, codeFor(earlier), false);
+      await begin(page, id);
+      await push(page, codeFor(id), false);
+      const news = { ...stopped(id), ...(isReplaced && { another: true }) };
+      await push(page, news, false);
+      // The app was closed.
+      await page.evaluate("void location.reload()");
+      await page.heading(title);
+      await push(page, news);
+      await tapNotification(page);
+      await pause();
+      await page.heading(title);
+      // The Mac may still be waiting for that one.
+      await tap(page, "Show the code");
+      await page.heading("3. Type this code on your Mac");
+    });
+  }
+
+  test("tapping the warning shows it in place of an old request", async () => {
+    const batch = seal(content());
+    const page = await connectedApp(account, () => ({
+      status: 200,
+      body: batch.sealed,
+    }));
+    await saveLink(page, batch.hash);
+    await page.evaluate("void location.reload()");
+    await page.heading("1 text to approve");
+    const id = "n".repeat(43);
+    await begin(page, id);
+    await push(page, { ...stopped(id), another: true });
+    await pause();
+    await page.heading("1 text to approve");
+    await tapNotification(page);
+    await page.heading("Your Mac connected another phone");
+  });
+
+  test("warns about another phone after the user left the code", async () => {
+    const id = "n".repeat(43);
+    const page = await connectedApp();
+    await begin(page, id);
+    await push(page, codeFor(id), false);
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+    await tap(page, "Back");
+    await page.heading("Nothing to approve");
+    await push(page, { ...stopped(id), another: true });
+    await page.heading("Your Mac connected another phone");
+  });
+
+  test("warns the phone that was connected before, which didn't use the QR code", async () => {
+    const id = "n".repeat(43);
+    const page = await connectedApp();
+    await begin(page, id);
+    const test = {
+      ...connectedTest,
+      disconnect: { ...connectedTest.disconnect, id },
+    };
+    await push(page, test, false);
+    await page.evaluate("void location.reload()");
+    await page.heading("Notifications work");
+    // One about an earlier connection, before the latest.
+    await push(page, { ...stopped("o".repeat(43)), another: true });
+    await pause();
+    assert.equal(await saved(page, "pairedHost"), HOST);
+    // The user may be connecting this phone again meanwhile.
+    const next = "m".repeat(43);
+    await begin(page, next);
+    await push(page, { ...stopped(id), another: true });
+    await page.heading("Your Mac connected another phone");
+    assert.equal(await saved(page, "pairedHost"), null);
+    assert.equal(await waitsFor(page), HOST);
+    assert.deepEqual(page.problems, []);
+  });
+
+  test("another phone on one Mac leaves the connection to another Mac", async () => {
+    const id = "n".repeat(43);
+    const batch = seal(content());
+    const page = await connectedApp(account, () => ({
+      status: 200,
+      body: batch.sealed,
+    }));
+    await page.evaluate(
+      `import("./saved.js").then(({ saveAttempt }) => saveAttempt({ ...${attempt(id)}, host: "other.example.com" })).then(() => {})`,
+    );
+    await push(page, codeFor(id), false);
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+    await push(page, { ...stopped(id), another: true });
+    await page.heading("Your Mac connected another phone");
+    assert.equal(await saved(page, "pairedHost"), HOST);
+    // The warning comes first, also if that Mac has a request.
+    await saveLink(page, batch.hash);
+    await page.evaluate("void location.reload()");
+    await page.heading("Your Mac connected another phone");
+    await comeBack(page);
+    await pause();
+    await page.heading("Your Mac connected another phone");
+    await tap(page, "Show the newer request");
+    await page.heading("1 text to approve");
+  });
+
+  for (const kind of ["moved", "old app"]) {
+    test(`warns whatever the app knows of its connection: ${kind}`, async () => {
+      const [old, id] = [settings.notification.disconnect.id, "n".repeat(43)];
+      const page = await connectedApp();
+      if (kind === "moved") {
+        await page.evaluate(
+          `import("./saved.js").then(({ saveAttempt }) => saveAttempt({ ...${attempt(id)}, host: "moved.example.com" })).then(() => {})`,
+        );
+        const lost = { ...stopped(id), another: true, connection: old };
+        await push(page, lost);
+      } else {
+        await page.evaluate(`new Promise((resolve) => {
+          const opening = indexedDB.open("etiqueta", 1);
+          opening.onsuccess = () => {
+            const change = opening.result.transaction("saved", "readwrite");
+            change.objectStore("saved").delete("connection");
+            change.oncomplete = () => { opening.result.close(); resolve(); };
+          };
+        })`);
+        await push(page, settings.notification, false);
+        await push(page, { ...stopped(old), another: true });
+      }
+      await page.heading("Your Mac connected another phone");
+      assert.equal(await saved(page, "pairedHost"), null);
+    });
+  }
+
+  test("the Mac stopping doesn't interrupt the steps for a new QR code", async () => {
+    const id = "n".repeat(43);
+    const page = await connectedApp();
+    await begin(page, id);
+    await push(page, codeFor(id), false);
+    await page.evaluate("void location.reload()");
+    await page.heading("3. Type this code on your Mac");
+    await tap(page, "Use a new QR code");
+    await page.heading("Connect this phone");
+    await push(page, stopped(id));
+    await comeBack(page);
+    await pause();
+    await page.heading("Connect this phone");
+    await tap(page, "Back");
+    await page.heading("Nothing to approve");
+  });
+
+  for (const hasCode of [true, false]) {
+    test(`coming back after 15 minutes ends the code step: ${hasCode ? "with" : "without"} a code`, async () => {
+      const { page, connect, code } = await codeApp();
+      await connect();
+      // The message that the Mac stopped waiting was lost.
+      if (hasCode) await push(page, code());
+      const title = hasCode
+        ? "3. Type this code on your Mac"
+        : "3. Wait for the code";
+      await page.heading(title);
+      const later = (minutes: number) =>
+        page.evaluate(
+          `void (Date.now = () => performance.timeOrigin + performance.now() + ${minutes * 60_000})`,
+        );
+      await later(14);
+      await comeBack(page);
+      await pause();
+      await page.heading(title);
+      await later(16);
+      await comeBack(page);
+      // It may be connected, if only the test was lost.
+      await page.heading("This phone may be connected");
+      assert.deepEqual(page.problems, []);
+    });
+  }
 
   test("tapping the notification doesn't take a warning away", async () => {
     const { page, credential, answerWith } = await pairedApp();
@@ -3022,16 +3372,18 @@ describe("the app, in Chrome", { skip }, () => {
     await new Promise((resolve) => setTimeout(resolve, 5));
     await saveLink(page, seal(content()).hash);
     assert.equal(await isFirst(), false);
-    const tags = await page.evaluate(`(async () => {
+    await page.evaluate(`(async () => {
       const tags = [];
       window.worker.registration.showNotification = async (_, { tag }) => { tags.push(tag); };
       window.pushed = tags;
     })()`);
-    assert.equal(tags, undefined);
     await push(page, code(), false);
     await push(page, fixture.notification, false);
-    const [first, second] = await page.evaluate("window.pushed");
-    assert.notEqual(first, second);
+    const lost = { ...stopped(confirming.id), another: true };
+    await push(page, lost, false);
+    // Nothing takes the place of a warning either.
+    const tags = await page.evaluate("window.pushed");
+    assert.equal(new Set(tags).size, 3);
   });
 
   test("giving up on connecting again doesn't cost the phone its key", async () => {

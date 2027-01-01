@@ -5,14 +5,17 @@ import {
   detailsOf,
   languageOf,
   readNotification,
+  stoppedOf,
 } from "./notification.js";
 import {
   confirmHost,
+  forgetAttempt,
   putCodeFirst,
   saveCode,
   saveDetails,
   saveLanguage,
   saveLink,
+  saveReplaced,
   saveTest,
 } from "./saved.js";
 
@@ -21,6 +24,9 @@ import {
 const worker = /** @type {any} */ (self);
 
 const CODE_TAG = "code";
+const REPLACED_TAG = "replaced";
+
+/** @typedef {"code" | "replaced" | "opened"} Opened What the page hears about a tap. */
 
 worker.addEventListener("install", () => worker.skipWaiting());
 worker.addEventListener("activate", (/** @type {any} */ event) =>
@@ -56,7 +62,10 @@ async function save({ link, host, isTest }, message) {
   if (isTest) await saveTest();
   const code = codeOf(message);
   const isCode = code !== null && (await saveCode(code));
-  if (!isNew && !isTest && !isCode) return;
+  const stopped = stoppedOf(message);
+  if (stopped?.isReplaced) await saveReplaced(stopped);
+  else if (stopped) await forgetAttempt(stopped.pairing);
+  if (!isNew && !isTest && !isCode && !stopped) return;
   // The app may be open, and still say that it is waiting for this.
   const open = await worker.clients.matchAll({ type: "window" });
   for (const client of open) client.postMessage("arrived");
@@ -69,14 +78,29 @@ async function receive(message) {
   const texts = createTexts([language ?? "", ...navigator.languages]);
   const notification = readNotification(message, texts);
   const { title, body } = notification;
+  const stopped = stoppedOf(message);
+  /** What a tap opens. @type {Opened} */
+  const opens = codeOf(message)
+    ? "code"
+    : stopped?.isReplaced
+      ? "replaced"
+      : "opened";
   await Promise.allSettled([
     save(notification, message),
     worker.registration.showNotification(title, {
       body,
       lang: texts.language,
       // Only one batch waits at a time, so a new one takes the old one's place.
-      // A code must not, because the batch goes on waiting.
-      tag: codeOf(message) ? CODE_TAG : "approval",
+      // A code must not, because the batch goes on waiting. That lata stopped
+      // waiting for the code takes the place of the code. Nothing takes that of a
+      // warning.
+      tag:
+        opens === "replaced"
+          ? REPLACED_TAG
+          : codeOf(message) || stopped
+            ? CODE_TAG
+            : "approval",
+      data: opens,
       renotify: true,
       icon: "icon-192.png",
     }),
@@ -91,16 +115,19 @@ worker.addEventListener("push", (/** @type {any} */ event) =>
  * The app shows the latest batch by itself, because iOS doesn't always open the
  * address that it is given here.
  */
-async function openApp(/** @type {boolean} */ isCode) {
+async function openApp(/** @type {Opened} */ opens) {
   // Whatever the app shows, or would show first.
-  if (isCode) await putCodeFirst(true).catch(() => {});
+  if (opens !== "opened") {
+    await putCodeFirst(opens === "code").catch(() => {});
+  }
   const [open] = await worker.clients.matchAll({ type: "window" });
   if (!open) return worker.clients.openWindow("./");
-  open.postMessage(isCode ? "code" : "opened");
+  open.postMessage(opens);
   return open.focus();
 }
 
 worker.addEventListener("notificationclick", (/** @type {any} */ event) => {
   event.notification.close();
-  event.waitUntil(openApp(event.notification.tag === CODE_TAG));
+  // One from an older version of this file has no data.
+  event.waitUntil(openApp(event.notification.data ?? "opened"));
 });

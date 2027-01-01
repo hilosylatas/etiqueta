@@ -4,6 +4,8 @@
     "failedText": "Check your internet connection, and that JavaScript is on. If that doesn't help, update your iPhone, because this needs iOS 17.2 or later. Until then, you can approve on your Mac."
   },
   "notification": {
+    "anotherBody": "If you didn't want that, open this now.",
+    "anotherTitle": "Your Mac connected another phone",
     "batchBody": "An AI agent wants to send this from your Mac.",
     "batchTitle_one": "{{count}} text to approve",
     "batchTitle_other": "{{count}} texts to approve",
@@ -11,6 +13,8 @@
     "codeTitle": "Confirmation code",
     "senderBody": "An AI agent wants to read someone's texts. Open this to see who.",
     "senderTitle": "Allow a sender?",
+    "stoppedBody": "To connect this phone, get a new QR code there.",
+    "stoppedTitle": "Your Mac stopped waiting for the code",
     "testBody": "You'll get one when an AI agent wants to send something.",
     "testTitle": "Notifications work",
     "unreadableBody": "This app can't open it. Check it on your Mac.",
@@ -30,6 +34,9 @@
     "allowedPerson": "AI agents can now text {{name}} without asking. You can undo this on your Mac.",
     "allowedSender": "AI agents can now read texts from {{sender}}. You can undo this on your Mac.",
     "allowedSenderTitle": "Allowed",
+    "anotherText": "This phone isn't connected to your Mac. The other phone gets requests now, and can approve them.",
+    "anotherTitle": "Your Mac connected another phone",
+    "anotherUndo": "If you didn't want that, run this in the lata folder on your Mac now:",
     "alsoAllows_one": "Approving this also lets AI agents send {{count}} more text without asking you.",
     "alsoAllows_other": "Approving this also lets AI agents send {{count}} more texts without asking you.",
     "answeredBefore": "You answered this before, and that may have gone through. Check on your Mac before your AI agent sends it again.",

@@ -263,6 +263,8 @@ test("a notification is in the language that lata sent", () => {
     { v: 3, at: 1, host: HOST, id: "a".repeat(43), key: "b".repeat(43) },
     { v: 9 },
     confirming.notification,
+    { stopped: true, pairing: confirming.id },
+    { stopped: true, another: true, pairing: confirming.id },
   ]) {
     const { title, body } = readNotification(message, spanish);
     assert.match(title, /^«.*»$/);

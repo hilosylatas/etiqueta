@@ -19,13 +19,16 @@ import {
 } from "./pair.js";
 import { askProgress, finalText, progressText } from "./progress.js";
 import {
+  attemptEnd,
   forgetAttempt,
   forgetLink,
   forgetMissed,
   forgetPairing,
+  forgetReplaced,
   forgetTest,
   hasMissed,
   hasTest,
+  isReplaced,
   latestLink,
   pairedHost,
   putCodeFirst,
@@ -33,6 +36,7 @@ import {
   savedAccount,
   savedAttempt,
   savedCode,
+  savedConnection,
   savedDisconnectKey,
   savedLanguage,
 } from "./saved.js";
@@ -421,6 +425,7 @@ function offerNewer() {
       if (isSendingPairing || isDisconnecting) return t("page.working");
       // Or the page would open with that again.
       await putCodeFirst(false).catch(() => {});
+      if (main.className === "replaced") await forgetReplaced();
       reload();
     },
   };
@@ -747,6 +752,7 @@ const TITLES = {
   disconnecting: "page.settings",
   disconnected: "page.disconnectedTitle",
   unproven: "page.disconnectedTitle",
+  replaced: "page.anotherTitle",
 };
 
 /** @returns {{ label: string, className?: string, act: () => Promise<string | void> }} */
@@ -833,6 +839,7 @@ function show(kind, view) {
   document.documentElement.lang = texts.language;
   main.className = kind;
   onCode = null;
+  codeStep = null;
   main.replaceChildren(...view);
   notice.textContent = "";
   main.removeAttribute("aria-busy");
@@ -961,7 +968,7 @@ function pasteView(reason) {
  * Keeps offering a request that came during an earlier step.
  *
  * @param {Node[]} view
- * @param {"pairing" | "disconnecting"} [kind]
+ * @param {"pairing" | "disconnecting" | "replaced"} [kind]
  */
 async function showStep(view, kind = "pairing") {
   show(kind, view);
@@ -1030,6 +1037,12 @@ const REMOVE_COMMAND = "npm run phone -- remove";
  * @type {(() => Promise<void>) | null}
  */
 let onCode = null;
+/**
+ * The pairing whose code the page shows or waits for.
+ *
+ * @type {string | null}
+ */
+let codeStep = null;
 
 /**
  * @typedef {{ pairing: Pairing, phone: object }} Sent
@@ -1038,9 +1051,28 @@ let onCode = null;
  */
 async function showCodeStep(sent, isUnsure = false) {
   awaitsHost = true;
-  const saved = await savedCode();
+  const [attempt, saved] = await Promise.all([savedAttempt(), savedCode()]);
+  // lata stopped waiting, or connected this phone, before its reply came.
+  if (!attempt) return reload();
   await showStep(saved ? codeView(saved.digits) : codeWaitView(sent, isUnsure));
+  codeStep = attempt.id;
   if (!saved) onCode = () => showCodeStep(sent);
+  leaveInTime(shown.signal);
+}
+
+/**
+ * Leaves the code once the Mac no longer waits for it. If the app isn't open
+ * then, it does so when the user comes back.
+ *
+ * @param {AbortSignal} signal
+ */
+async function leaveInTime(signal) {
+  const end = await attemptEnd().catch(() => null);
+  if (signal.aborted) return;
+  // Without one, lata has said since the page read it that this is over.
+  const left = (end ?? 0) - Date.now();
+  if (left <= 0) refreshNow();
+  else setTimeout(() => leaveInTime(signal), left);
 }
 
 const newCodeAction = () => ({
@@ -1070,7 +1102,7 @@ function codeView(code) {
       t("page.codeEnded", { button: t("page.useNewCode") }),
       "quiet",
     ),
-    ...actionsView([newCodeAction()]),
+    ...actionsView([newCodeAction(), backAction()]),
   ];
 }
 
@@ -1113,7 +1145,7 @@ function codeWaitView(sent, isUnsure) {
         ? t("page.codeUnsure", { button: t("page.sendCodeAgain") })
         : t("page.codeWaitText"),
     ),
-    ...actionsView([...(sent ? [again] : []), newCodeAction()]),
+    ...actionsView([...(sent ? [again] : []), newCodeAction(), backAction()]),
   ];
 }
 
@@ -1415,6 +1447,34 @@ function noKeyView(host, failed = null) {
   ];
 }
 
+/**
+ * Another phone was connected, in place of this one or with the same QR code. It
+ * may be someone else's, so this stays until the user connects this one or goes on.
+ *
+ * @param {boolean} isConnected Whether this phone is still connected to another Mac.
+ */
+async function replacedView(isConnected) {
+  awaitsHost = true;
+  const goOn = {
+    ...backAction(),
+    act: async () => {
+      await forgetReplaced();
+      reload();
+    },
+  };
+  return [
+    element("h1", t("page.anotherTitle")),
+    element("p", t("page.anotherText")),
+    element("p", t("page.anotherUndo")),
+    element("p", REMOVE_COMMAND, "code"),
+    ...actionsView([
+      ...(await codeActions()),
+      connectAgainAction(),
+      ...(isConnected ? [goOn] : []),
+    ]),
+  ];
+}
+
 /** @param {string} host */
 async function unconfirmedView(host) {
   awaitsHost = true;
@@ -1480,7 +1540,11 @@ async function startApp() {
   registerWorker().catch(() => {});
   prefer(await savedLanguage().catch(() => null));
   sayOpening();
-  const [link, code] = await Promise.all([latestLink(), savedCode()]);
+  const [link, code, connection] = await Promise.all([
+    latestLink(),
+    savedCode(),
+    savedConnection(),
+  ]);
   // Notifications may arrive, or be tapped, while the app is open. Look only
   // when the user comes back, so that nothing changes under their finger.
   /** Whether the user has seen a result, and then left or tapped something. */
@@ -1492,28 +1556,42 @@ async function startApp() {
     isFinished ||= ["done", "paired", "disconnected"].includes(main.className);
   };
   const refresh = async () => {
-    const [latest, isTested, attempt, code] = await Promise.all([
-      latestLink(),
-      hasTest(),
-      savedAttempt(),
-      savedCode(),
-    ]);
+    const [latest, isTested, attempt, code, end, confirmed, isLost] =
+      await Promise.all([
+        latestLink(),
+        hasTest(),
+        savedAttempt(),
+        savedCode(),
+        attemptEnd(),
+        savedConnection(),
+        isReplaced(),
+      ]);
     // Nothing below waits, because a result can arrive at any moment, and must
     // not be replaced before the user sees it.
     const isNewer = latest !== null && latest !== currentLink;
+    const isOver = end !== null && Date.now() >= end;
     // These have nothing that the user could be reading or answering.
     const isIdle = ["app", "paired"].includes(main.className);
     // Texts are still going out, or some weren't sent.
     const isFollowing = main.className === "progress";
-    // A notification said that the phone is connected after all.
-    const isConfirmed = awaitsHost && !attempt;
+    // A notification said that the phone is connected after all, or that lata
+    // stopped waiting. The second mustn't interrupt the steps for a new QR code.
+    const isNewHost = confirmed !== undefined && confirmed !== connection;
+    const isSettled =
+      awaitsHost && !attempt && (isNewHost || codeStep !== null || isIdle);
     if (isDisconnecting || isSendingPairing) {
       hasSkipped = true;
       return;
     }
     if (isAnswering) hasNewer ||= isNewer;
-    else if (isConfirmed) reload();
-    else if (code && !code.isLeft && onCode) await onCode();
+    else if (isSettled) reload();
+    // Not during the steps for a new QR code. Going back from there shows it.
+    else if (isLost && (isIdle || main.className === "settings")) reload();
+    else if (codeStep && (isOver || attempt?.id !== codeStep)) {
+      // lata stopped waiting, and an earlier attempt may be the latest again.
+      await putCodeFirst(false);
+      reload();
+    } else if (code && !code.isLeft && onCode) await onCode();
     else if (code?.isFirst && main.className === "settings") reload();
     else if (
       isNewer &&
@@ -1539,11 +1617,12 @@ async function startApp() {
     if (data === "opened" && wasHere) finish();
     // The user tapped it, so it may take the place of anything but an answer.
     // It must not take away that an answer may have gone through either.
-    if (data === "code" && !isSendingPairing && !isDisconnecting) {
+    const isAbout = { code: savedCode, replaced: isReplaced }[String(data)];
+    if (isAbout && !isSendingPairing && !isDisconnecting) {
       const isWarning = isAnswering || isUnread || mayHaveArrived;
-      savedCode()
-        .then((code) => {
-          if (code && !isWarning) return reload();
+      isAbout()
+        .then((isThere) => {
+          if (isThere && !isWarning) return reload();
           tryRefresh();
           return offerCode();
         })
@@ -1562,16 +1641,25 @@ async function startApp() {
     hasNewer = link !== null;
     return showCodeStep(null);
   }
+  const host = await pairedHost();
+  if (await isReplaced()) {
+    // A request can only be from another Mac then.
+    hasNewer = link !== null;
+    await showStep(await replacedView(host !== undefined), "replaced");
+    if (await savedAttempt()) awaitCode();
+    return;
+  }
   if (link) {
     const kind = await showBatch(link);
     await offerCode();
     if (kind === "gone") await forgetLink(link).catch(() => {});
     return;
   }
-  const host = await pairedHost();
   if (host && (await hasTest())) {
     await forgetTest();
-    return show("paired", [...workingView(), ...(await missedView())]);
+    show("paired", [...workingView(), ...(await missedView())]);
+    if (await savedAttempt()) awaitCode();
+    return offerCode();
   }
   if (host) {
     show("app", await idleView());
