@@ -4,6 +4,8 @@
     "failedText": "Revisa tu conexión a internet y que JavaScript esté activado. Si eso no ayuda, actualiza tu iPhone, porque esta página necesita iOS 17.2 o posterior. Mientras tanto, puedes aprobar en tu Mac."
   },
   "notification": {
+    "anotherBody": "Si no era lo que querías, abre esto ahora.",
+    "anotherTitle": "Tu Mac ha conectado otro teléfono",
     "batchBody": "Un agente de IA quiere enviar esto desde tu Mac.",
     "batchTitle_many": "{{count}} de mensajes por aprobar",
     "batchTitle_one": "{{count}} mensaje por aprobar",
@@ -12,6 +14,8 @@
     "codeTitle": "Código de confirmación",
     "senderBody": "Un agente de IA quiere leer los mensajes de alguien. Abre esto para ver de quién.",
     "senderTitle": "¿Autorizar a un remitente?",
+    "stoppedBody": "Para conectar este teléfono, consigue allí un código QR nuevo.",
+    "stoppedTitle": "Tu Mac ya no espera el código",
     "testBody": "Recibirás una cuando un agente de IA quiera enviar algo.",
     "testTitle": "Las notificaciones funcionan",
     "unreadableBody": "Esta app no puede abrirlo. Revísalo en tu Mac.",
@@ -31,6 +35,9 @@
     "allowedPerson": "Los agentes de IA ya pueden enviar mensajes a {{name}} sin preguntarte. Puedes deshacer esto en tu Mac.",
     "allowedSender": "Los agentes de IA ya pueden leer los mensajes de {{sender}}. Puedes deshacer esto en tu Mac.",
     "allowedSenderTitle": "Remitente autorizado",
+    "anotherText": "Este teléfono no está conectado a tu Mac. Ahora el otro teléfono recibe las solicitudes y puede aprobarlas.",
+    "anotherTitle": "Tu Mac ha conectado otro teléfono",
+    "anotherUndo": "Si no era lo que querías, ejecuta esto ahora en la carpeta de lata en tu Mac:",
     "alsoAllows_many": "Si apruebas esto, también autorizas a los agentes de IA a enviar {{count}} de mensajes más sin preguntarte.",
     "alsoAllows_one": "Si apruebas esto, también autorizas a los agentes de IA a enviar {{count}} mensaje más sin preguntarte.",
     "alsoAllows_other": "Si apruebas esto, también autorizas a los agentes de IA a enviar {{count}} mensajes más sin preguntarte.",

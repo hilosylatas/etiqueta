@@ -120,6 +120,10 @@ export const forgetLink = (hash) =>
 export const pairedHost = () =>
   withStore("readonly", (store) => store.get("host"));
 
+/** Which pairing lata confirmed last. @returns {Promise<string | undefined>} */
+export const savedConnection = () =>
+  withStore("readonly", (store) => store.get("connection"));
+
 /**
  * What the app keeps while the user connects this phone. An earlier connection
  * still counts until lata confirms this one, because the user may give up.
@@ -187,9 +191,24 @@ export const saveAttempt = (attempt) =>
     },
   ]);
 
-/** lata certainly didn't take it. @param {string} id */
+/** lata certainly didn't take it, or stopped waiting. @param {string} id */
 export const forgetAttempt = (id) =>
-  changeAttempts((attempts) => attempts.filter((each) => each.id !== id));
+  changeAttempts((attempts) => without(attempts, id));
+
+/**
+ * If that was the latest, an earlier one's code doesn't come up in its place. The
+ * user can still ask for it.
+ *
+ * @param {Attempt[]} attempts
+ * @param {string} id
+ */
+function without(attempts, id) {
+  const others = attempts.filter((each) => each.id !== id);
+  const latest = others.at(-1);
+  if (attempts.at(-1)?.id !== id || !latest?.code) return others;
+  const code = { ...latest.code, isFirst: false };
+  return [...others.slice(0, -1), { ...latest, code }];
+}
 
 /**
  * Keeps the code for the user to type, only if lata got this phone's own passkey.
@@ -227,6 +246,17 @@ export const putCodeFirst = (isFirst) =>
     const code = { ...latest.code, isFirst };
     return [...attempts.slice(0, -1), { ...latest, code }];
   });
+
+/**
+ * When lata has certainly stopped waiting for this phone's code, in case its
+ * message about that was lost. Null if the user isn't connecting.
+ */
+export async function attemptEnd() {
+  const attempt = await savedAttempt();
+  if (!attempt) return null;
+  const { code, startedAt = 0 } = attempt;
+  return (code?.savedAt ?? startedAt) + CODE_MS;
+}
 
 /**
  * The code to type on the Mac, whether to show it before a request, and whether
@@ -271,6 +301,7 @@ export async function confirmHost(host, id, connectedAt = Infinity) {
         before.result !== host && attempts.some((each) => each.host === host);
       if (index === -1 && !isOther) return;
       isNew = true;
+      store.delete("replaced");
       // One from the earlier connection needs a passkey that lata no longer
       // takes. But a request can also arrive before the test does.
       const { hash, at } = link.result ?? {};
@@ -363,15 +394,55 @@ export async function hasTest() {
 export const forgetTest = () =>
   withStore("readwrite", (store) => store.delete("test"));
 
+/** @param {IDBObjectStore} store */
+function dropConnection(store) {
+  dropLink(store);
+  store.delete("host");
+  store.delete("account");
+  store.delete("disconnect");
+  store.delete("details_at");
+  store.delete("connection");
+  store.delete("test");
+}
+
 /** The phone can't get notifications for that pairing any more, or the user disconnected it. */
 export const forgetPairing = () =>
   withStore("readwrite", (store) => {
-    dropLink(store);
-    store.delete("host");
-    store.delete("account");
-    store.delete("disconnect");
-    store.delete("details_at");
+    dropConnection(store);
     store.delete("attempts");
-    store.delete("connection");
-    store.delete("test");
   });
+
+/**
+ * lata connected another phone. That ends this phone's connection to the same Mac,
+ * but not a later attempt.
+ *
+ * @param {{ pairing: string, connection: string | null }} over The attempt or the connection that is over, and the connection too if both are.
+ */
+export const saveReplaced = ({ pairing: id, connection: ended }) =>
+  withStore("readwrite", (store) => {
+    // They finish in order, so all are known when the last one is.
+    const host = store.get("host");
+    const connection = store.get("connection");
+    const key = store.get("disconnect");
+    const saved = store.get("attempts");
+    saved.onsuccess = () => {
+      /** @type {Attempt[]} */
+      const attempts = saved.result ?? [];
+      const lost = attempts.find((each) => each.id === id);
+      // An app from before the first was kept may know it from the second.
+      const current = connection.result ?? key.result?.id;
+      const isConnection = current && [id, ended].includes(current);
+      // Such as if the user has connected this phone again since.
+      if (!lost && !isConnection) return;
+      store.put(without(attempts, id), "attempts");
+      store.put(true, "replaced");
+      if (isConnection || host.result === lost?.host) dropConnection(store);
+    };
+  });
+
+/** Whether to warn that another phone is connected and not this one. */
+export const isReplaced = async () =>
+  (await withStore("readonly", (store) => store.get("replaced"))) === true;
+
+export const forgetReplaced = () =>
+  withStore("readwrite", (store) => store.delete("replaced"));

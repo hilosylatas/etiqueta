@@ -4,6 +4,8 @@
     "failedText": "Vérifiez votre connexion à Internet et assurez-vous que JavaScript est activé. Si cela ne suffit pas, mettez à jour votre iPhone, car cette page nécessite iOS 17.2 ou une version ultérieure. En attendant, vous pouvez approuver sur votre Mac."
   },
   "notification": {
+    "anotherBody": "Si ce n’est pas ce que vous vouliez, ouvrez ceci maintenant.",
+    "anotherTitle": "Votre Mac a connecté un autre téléphone",
     "batchBody": "Un agent IA veut envoyer ceci depuis votre Mac.",
     "batchTitle_many": "{{count}} de messages à approuver",
     "batchTitle_one": "{{count}} message à approuver",
@@ -12,6 +14,8 @@
     "codeTitle": "Code de confirmation",
     "senderBody": "Un agent IA veut lire les messages de quelqu’un. Ouvrez ceci pour voir de qui.",
     "senderTitle": "Autoriser un expéditeur ?",
+    "stoppedBody": "Pour connecter ce téléphone, obtenez un nouveau code QR sur votre Mac.",
+    "stoppedTitle": "Votre Mac n’attend plus le code",
     "testBody": "Vous en recevrez une quand un agent IA voudra envoyer quelque chose.",
     "testTitle": "Les notifications fonctionnent",
     "unreadableBody": "Cette app ne peut pas ouvrir la demande. Vérifiez-la sur votre Mac.",
@@ -31,6 +35,9 @@
     "allowedPerson": "Les agents IA peuvent désormais envoyer des messages à {{name}} sans vous demander votre accord. Vous pouvez revenir sur ce choix sur votre Mac.",
     "allowedSender": "Les agents IA peuvent désormais lire les messages de {{sender}}. Vous pouvez revenir sur ce choix sur votre Mac.",
     "allowedSenderTitle": "Expéditeur autorisé",
+    "anotherText": "Ce téléphone n’est pas connecté à votre Mac. C’est l’autre téléphone qui reçoit maintenant les demandes, et il peut les approuver.",
+    "anotherTitle": "Votre Mac a connecté un autre téléphone",
+    "anotherUndo": "Si ce n’est pas ce que vous vouliez, exécutez ceci maintenant dans le dossier de lata sur votre Mac :",
     "alsoAllows_many": "En approuvant, vous autorisez aussi les agents IA à envoyer {{count}} de messages de plus sans vous demander votre accord.",
     "alsoAllows_one": "En approuvant, vous autorisez aussi les agents IA à envoyer {{count}} message de plus sans vous demander votre accord.",
     "alsoAllows_other": "En approuvant, vous autorisez aussi les agents IA à envoyer {{count}} messages de plus sans vous demander votre accord.",

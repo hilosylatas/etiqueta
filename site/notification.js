@@ -80,6 +80,27 @@ export function codeOf(message) {
 }
 
 /**
+ * The pairing that is over, because lata stopped waiting for this phone's code or
+ * connected another phone, and whether it was the second. With `connection`, that
+ * is over too. Null if the message is about something else.
+ *
+ * @param {any} message
+ * @returns {{ pairing: string, isReplaced: boolean, connection: string | null } | null}
+ */
+export function stoppedOf(message) {
+  const { stopped, pairing, another, connection } = message ?? {};
+  const isValid =
+    stopped === true && typeof pairing === "string" && TOKEN.test(pairing);
+  if (!isValid) return null;
+  const isKnown = typeof connection === "string" && TOKEN.test(connection);
+  return {
+    pairing,
+    isReplaced: another === true,
+    connection: isKnown ? connection : null,
+  };
+}
+
+/**
  * What to show for a notification from lata, and the link to keep. It must
  * always be something: iOS stops notifications from an app that shows nothing.
  *
@@ -102,6 +123,21 @@ export function readNotification(message, { t }) {
       title: t("notification.codeTitle"),
       // Not the code, because others may see the screen.
       body: t("notification.codeBody"),
+      link: null,
+      host: null,
+      isTest: false,
+    };
+  }
+  const stopped = stoppedOf(message);
+  if (stopped) {
+    const { isReplaced } = stopped;
+    return {
+      title: isReplaced
+        ? t("notification.anotherTitle")
+        : t("notification.stoppedTitle"),
+      body: isReplaced
+        ? t("notification.anotherBody")
+        : t("notification.stoppedBody"),
       link: null,
       host: null,
       isTest: false,
