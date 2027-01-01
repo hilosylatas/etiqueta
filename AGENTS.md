@@ -42,7 +42,7 @@ A static page that shows what an agent is asking for through [lata](https://gith
 ## Wording
 
 - What the user reads is in `site/locales/`, as whole sentences with `{{placeholders}}`. Never put a sentence together from pieces. A key is the file that uses it, then a name: `t("page.allow")` in `page.js`. Use `sentence()` for a name or number that needs its own element.
-- Give each key a note in `test/notes.json`, and follow [lata's glossary](https://github.com/hilosylatas/lata/blob/main/docs/glossary.md). Where lata says the same thing, use the same words.
+- Give each key a note in `test/notes.json`, and follow the [glossary](https://github.com/hilosylatas/.github/blob/main/docs/glossary.md). Where lata says the same thing, use the same words.
 - Add a language to `i18n.js` only once a fluent speaker has checked it, and add its `index` texts to `index.html`. `npm run translations -- es` lists the texts to check.
 - If you change what an English text means, change every translation in the same pull request. List each changed translation in its description, so that a fluent speaker can check it.
 - lata says which language to use, in the encrypted request and the notification. It only picks from the list, and never brings its own wording.
